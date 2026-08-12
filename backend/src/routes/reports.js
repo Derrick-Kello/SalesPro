@@ -589,6 +589,287 @@ router.get("/inventory", authenticate, authorize("ADMIN", "MANAGER"), async (req
   }
 });
 
+// ── Branches report (outlet profile + stock + trading in period) ─────────────
+router.get("/branches", authenticate, authorize("ADMIN", "MANAGER"), async (req, res) => {
+  try {
+    const scopeBranchId = resolveBranchId(req);
+    const { startDate, endDate } = req.query;
+
+    const branchWhere = {};
+    if (scopeBranchId !== undefined && scopeBranchId !== null) branchWhere.id = scopeBranchId;
+
+    const branches = await prisma.branch.findMany({
+      where: branchWhere,
+      orderBy: { name: "asc" },
+    });
+    const branchIds = branches.map((b) => b.id);
+
+    if (!branchIds.length) {
+      return res.json({
+        dateFiltered: !!(startDate || endDate),
+        startDate: startDate || null,
+        endDate: endDate || null,
+        branchId: scopeBranchId ?? null,
+        rollup: {
+          branchesListed: 0, activeBranches: 0, distinctSkus: 0, totalPieces: 0,
+          totalStockValue: 0, totalRetailValue: 0, lowStockLines: 0,
+          salesCount: 0, salesRevenue: 0, itemsSold: 0, totalExpenses: 0, staffCount: 0,
+          unassignedStaff: 0, unlinkedWarehouses: 0,
+        },
+        summaries: [], productLinesDetailBranchId: null, productLines: [], staff: [],
+        trading: {
+          salesCount: 0, salesRevenue: 0, itemsSold: 0, averageSale: 0,
+          totalDiscount: 0, totalShipping: 0, totalExpenses: 0, netOfExpenses: 0,
+          transfersIn: 0, transfersOut: 0,
+        },
+      });
+    }
+
+    /** Sales/expense windows follow the same rules as the rest of this file. */
+    const saleDateClause = prismaSaleCreatedAtClause(startDate, endDate);
+    const expenseDateClause = prismaExpenseDateClause(startDate, endDate);
+    const saleWhere = { status: "COMPLETED", branchId: { in: branchIds }, ...saleDateClause };
+
+    const [
+      stockRows,
+      salesRows,
+      itemRows,
+      expenseRows,
+      users,
+      warehouseCounts,
+      transferFromRows,
+      transferToRows,
+    ] = await Promise.all([
+      prisma.$queryRawUnsafe(
+        `
+        SELECT bi."branchId" AS "branchId",
+               COUNT(*) FILTER (WHERE bi.quantity > 0)::int AS "skuCount",
+               COALESCE(SUM(bi.quantity), 0)::int AS "pieces",
+               COALESCE(SUM(bi.quantity * COALESCE(p."costPrice", 0)), 0)::double precision AS "costTotal",
+               COALESCE(SUM(bi.quantity * COALESCE(p.price, 0)), 0)::double precision AS "retailTotal",
+               COUNT(*) FILTER (WHERE bi.quantity <= bi."lowStockAlert")::int AS "lowLines"
+        FROM branch_inventory bi
+        JOIN products p ON p.id = bi."productId"
+        WHERE bi."branchId" = ANY($1::int[])
+        GROUP BY bi."branchId"
+        `,
+        branchIds
+      ),
+      prisma.sale.groupBy({
+        by: ["branchId"],
+        where: saleWhere,
+        _count: { id: true },
+        _sum: { grandTotal: true, discount: true, shipping: true },
+      }),
+      prisma.$queryRawUnsafe(
+        `
+        SELECT s."branchId" AS "branchId", COALESCE(SUM(si.quantity), 0)::int AS "itemsSold"
+        FROM sale_items si
+        JOIN sales s ON s.id = si."saleId"
+        WHERE s.status = 'COMPLETED' AND s."branchId" = ANY($1::int[])
+          ${startDate ? `AND s."createdAt" >= $2` : ""}
+          ${endDate ? `AND s."createdAt" <= $${startDate ? 3 : 2}` : ""}
+        GROUP BY s."branchId"
+        `,
+        ...[
+          branchIds,
+          ...(startDate ? [new Date(startDate)] : []),
+          ...(endDate
+            ? [(() => { const d = new Date(endDate); d.setHours(23, 59, 59, 999); return d; })()]
+            : []),
+        ]
+      ),
+      prisma.expense.groupBy({
+        by: ["branchId"],
+        where: { branchId: { in: branchIds }, ...expenseDateClause },
+        _sum: { amount: true },
+      }),
+      /**
+       * Staff and warehouses may not be tied to a branch at all. Dropping them
+       * would report "0 staff" on every outlet, so an unscoped run also picks up
+       * the unassigned rows and the response labels them separately.
+       */
+      prisma.user.findMany({
+        where:
+          scopeBranchId !== undefined && scopeBranchId !== null
+            ? { branchId: scopeBranchId }
+            : { OR: [{ branchId: { in: branchIds } }, { branchId: null }] },
+        select: { id: true, fullName: true, username: true, role: true, isActive: true, branchId: true },
+        orderBy: [{ role: "asc" }, { fullName: "asc" }],
+      }),
+      prisma.warehouse.groupBy({
+        by: ["branchId"],
+        where:
+          scopeBranchId !== undefined && scopeBranchId !== null
+            ? { branchId: scopeBranchId }
+            : { OR: [{ branchId: { in: branchIds } }, { branchId: null }] },
+        _count: { id: true },
+      }),
+      prisma.stockTransfer.groupBy({
+        by: ["fromBranchId"],
+        where: { fromBranchId: { in: branchIds }, ...saleDateClause },
+        _count: { id: true },
+      }),
+      prisma.stockTransfer.groupBy({
+        by: ["toBranchId"],
+        where: { toBranchId: { in: branchIds }, ...saleDateClause },
+        _count: { id: true },
+      }),
+    ]);
+
+    /** Per-user sales in the same window, so the staff tab shows who is trading. */
+    const userSales = await prisma.sale.groupBy({
+      by: ["userId"],
+      where: saleWhere,
+      _count: { id: true },
+      _sum: { grandTotal: true },
+    });
+
+    const byId = (rows, key) =>
+      Object.fromEntries(rows.map((r) => [r[key] ?? "none", r]));
+    const stockById = byId(stockRows, "branchId");
+    const salesById = byId(salesRows, "branchId");
+    const itemsById = byId(itemRows, "branchId");
+    const expenseById = byId(expenseRows, "branchId");
+    const warehouseById = byId(warehouseCounts, "branchId");
+    const transferOutById = byId(transferFromRows, "fromBranchId");
+    const transferInById = byId(transferToRows, "toBranchId");
+    const userSalesById = byId(userSales, "userId");
+
+    const summaries = branches.map((b) => {
+      const st = stockById[b.id] || {};
+      const sa = salesById[b.id] || {};
+      const it = itemsById[b.id] || {};
+      const ex = expenseById[b.id] || {};
+      const pieces = Number(st.pieces ?? 0);
+      const salesRevenue = Number(sa._sum?.grandTotal ?? 0);
+      const salesCount = Number(sa._count?.id ?? 0);
+      return {
+        branchId: b.id,
+        branchName: b.name,
+        location: b.location,
+        phone: b.phone,
+        isActive: b.isActive,
+        createdAt: b.createdAt,
+        staffCount: users.filter((u) => u.branchId === b.id).length,
+        warehouseCount: Number(warehouseById[b.id]?._count?.id ?? 0),
+        distinctSkus: Number(st.skuCount ?? 0),
+        totalPieces: pieces,
+        totalStockValue: Number(st.costTotal ?? 0),
+        totalRetailValue: Number(st.retailTotal ?? 0),
+        lowStockLines: Number(st.lowLines ?? 0),
+        salesCount,
+        salesRevenue,
+        itemsSold: Number(it.itemsSold ?? 0),
+        averageSale: salesCount ? salesRevenue / salesCount : 0,
+        totalDiscount: Number(sa._sum?.discount ?? 0),
+        totalShipping: Number(sa._sum?.shipping ?? 0),
+        totalExpenses: Number(ex._sum?.amount ?? 0),
+        transfersIn: Number(transferInById[b.id]?._count?.id ?? 0),
+        transfersOut: Number(transferOutById[b.id]?._count?.id ?? 0),
+        stockNote:
+          pieces === 0
+            ? "No stock recorded at this outlet yet — receive stock via Purchase → Receive or a transfer."
+            : null,
+      };
+    });
+
+    /** Product detail (and therefore size grids) once a single outlet is in scope. */
+    let productLines = [];
+    let productLinesDetailBranchId = null;
+    if (branches.length === 1) {
+      productLinesDetailBranchId = branches[0].id;
+      const rows = await prisma.branchInventory.findMany({
+        where: { branchId: branches[0].id, quantity: { gt: 0 } },
+        include: { product: { select: { name: true, category: true, costPrice: true, price: true } } },
+      });
+      productLines = rows
+        .map((bi) => {
+          const cost = bi.product?.costPrice ?? 0;
+          return {
+            productId: bi.productId,
+            name: bi.product?.name ?? "—",
+            category: bi.product?.category ?? "—",
+            quantity: bi.quantity,
+            lowStockAlert: bi.lowStockAlert,
+            isLowStock: bi.quantity <= bi.lowStockAlert,
+            supplier: bi.supplier || null,
+            unitCostPrice: cost,
+            lineCostValue: bi.quantity * cost,
+            unitPrice: bi.product?.price ?? 0,
+          };
+        })
+        .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    }
+
+    const branchNameById = Object.fromEntries(branches.map((b) => [b.id, b.name]));
+    const staff = users.map((u) => {
+      const s = userSalesById[u.id] || {};
+      return {
+        userId: u.id,
+        fullName: u.fullName,
+        username: u.username,
+        role: u.role,
+        isActive: u.isActive,
+        branchId: u.branchId,
+        branchName: u.branchId == null ? "Unassigned" : (branchNameById[u.branchId] ?? "—"),
+        salesCount: Number(s._count?.id ?? 0),
+        salesRevenue: Number(s._sum?.grandTotal ?? 0),
+      };
+    });
+    const unassignedStaff = staff.filter((u) => u.branchId == null).length;
+    const unlinkedWarehouses = Number(warehouseById["none"]?._count?.id ?? 0);
+
+    const total = (pick) => summaries.reduce((acc, s) => acc + Number(pick(s) || 0), 0);
+    const salesRevenue = total((s) => s.salesRevenue);
+    const salesCount = total((s) => s.salesCount);
+    const totalExpenses = total((s) => s.totalExpenses);
+
+    res.json({
+      dateFiltered: !!(startDate || endDate),
+      startDate: startDate || null,
+      endDate: endDate || null,
+      branchId: scopeBranchId ?? null,
+      rollup: {
+        branchesListed: summaries.length,
+        activeBranches: summaries.filter((s) => s.isActive).length,
+        distinctSkus: total((s) => s.distinctSkus),
+        totalPieces: total((s) => s.totalPieces),
+        totalStockValue: total((s) => s.totalStockValue),
+        totalRetailValue: total((s) => s.totalRetailValue),
+        lowStockLines: total((s) => s.lowStockLines),
+        salesCount,
+        salesRevenue,
+        itemsSold: total((s) => s.itemsSold),
+        totalExpenses,
+        staffCount: staff.length,
+        /** Staff and warehouses not attached to any branch (still counted above). */
+        unassignedStaff,
+        unlinkedWarehouses,
+      },
+      productLinesDetailBranchId,
+      productLines,
+      staff,
+      trading: {
+        salesCount,
+        salesRevenue,
+        itemsSold: total((s) => s.itemsSold),
+        averageSale: salesCount ? salesRevenue / salesCount : 0,
+        totalDiscount: total((s) => s.totalDiscount),
+        totalShipping: total((s) => s.totalShipping),
+        totalExpenses,
+        netOfExpenses: salesRevenue - totalExpenses,
+        transfersIn: total((s) => s.transfersIn),
+        transfersOut: total((s) => s.transfersOut),
+      },
+      summaries,
+    });
+  } catch (err) {
+    console.error("[GET /reports/branches]", err);
+    res.status(500).json({ error: "Could not generate branches report" });
+  }
+});
+
 // ── Warehouse report (warehouse_inventory + transfer economics + history) ──
 router.get("/warehouse", authenticate, authorize("ADMIN", "MANAGER"), async (req, res) => {
   try {
