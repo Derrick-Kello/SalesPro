@@ -1,5 +1,15 @@
 import { useMemo, useState } from 'react'
 import { groupProductsBySize } from '../../utils/sizeBreakdown'
+import {
+  ReportEmpty,
+  ReportSearch,
+  ReportStats,
+  ReportTabs,
+  SizeGrids,
+  TOTAL_ROW_STYLE,
+  filterSizeGroups,
+  pieces,
+} from './reportUi'
 
 /**
  * Sales report body. SKUs carry their size as a name prefix
@@ -26,101 +36,52 @@ export default function SalesReportSection({ data, fmt }) {
     [rows],
   )
 
-  const q = search.trim().toLowerCase()
-  const filtered = q
-    ? groups.filter(
-        (g) =>
-          g.product.toLowerCase().includes(q) ||
-          String(g.category ?? '').toLowerCase().includes(q) ||
-          g.cells.some((c) => c.label.toLowerCase() === q),
-      )
-    : groups
+  const filtered = filterSizeGroups(groups, search)
 
   const totalQuantity = filtered.reduce((acc, g) => acc + g.totalQuantity, 0)
   const totalValue = filtered.reduce((acc, g) => acc + g.totalValue, 0)
   const sizeLines = filtered.reduce((acc, g) => acc + g.cells.length, 0)
 
-  if (!rows.length) {
-    return (
-      <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>
-        No sales in this period.
-      </p>
-    )
-  }
+  if (!rows.length) return <ReportEmpty>No sales in this period.</ReportEmpty>
 
   return (
     <>
-      <div className="history-sub-tabs">
-        <button
-          className={`history-sub-tab${view === 'grids' ? ' active' : ''}`}
-          onClick={() => setView('grids')}
-        >
-          Size grids ({filtered.length})
-        </button>
-        <button
-          className={`history-sub-tab${view === 'lines' ? ' active' : ''}`}
-          onClick={() => setView('lines')}
-        >
-          Size lines ({sizeLines})
-        </button>
-      </div>
+      <ReportTabs
+        value={view}
+        onChange={setView}
+        tabs={[
+          { id: 'grids', label: 'Size grids', count: filtered.length },
+          { id: 'lines', label: 'Size lines', count: sizeLines },
+        ]}
+      />
 
-      <div className="stats-grid" style={{ marginBottom: 20 }}>
-        <div className="stat-card"><div className="stat-label">Products sold</div><div className="stat-value">{filtered.length}</div></div>
-        <div className="stat-card"><div className="stat-label">Size lines</div><div className="stat-value">{sizeLines}</div></div>
-        <div className="stat-card"><div className="stat-label">Pieces sold</div><div className="stat-value">{totalQuantity}</div></div>
-        <div className="stat-card success"><div className="stat-label">Revenue</div><div className="stat-value">{fmt(totalValue)}</div></div>
-      </div>
+      <ReportStats
+        items={[
+          { label: 'Products sold', value: filtered.length },
+          { label: 'Size lines', value: sizeLines },
+          { label: 'Pieces sold', value: totalQuantity },
+          { label: 'Revenue', value: fmt(totalValue), tone: 'success' },
+        ]}
+      />
 
-      <div className="search-bar" style={{ marginBottom: 12 }}>
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search product, colour, category or size…"
-          style={{ width: '100%' }}
-        />
-      </div>
+      <ReportSearch
+        value={search}
+        onChange={setSearch}
+        placeholder="Search product, colour, category or size…"
+      />
 
-      {filtered.length === 0 && (
-        <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
-          No products match this search.
-        </p>
-      )}
+      {filtered.length === 0 && <ReportEmpty compact>No products match this search.</ReportEmpty>}
 
       {view === 'grids' && (
-        <div className="size-groups">
-          {filtered.map((g) => (
-            <div className="size-group" key={g.key}>
-              <div className="size-group-title">{g.product}</div>
-              <div className="size-group-sub">
-                {[g.category, `${g.totalQuantity} ${g.totalQuantity === 1 ? 'pc' : 'pcs'}`, fmt(g.totalValue)]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </div>
-              <div className="size-group-scroll">
-                <table className="size-grid">
-                  <thead>
-                    <tr>
-                      <th>Size</th>
-                      {g.cells.map((c) => <th key={c.label}>{c.label}</th>)}
-                      <th className="size-total">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <th scope="row">Qty</th>
-                      {g.cells.map((c) => <td key={c.label}>{c.quantity}</td>)}
-                      <td className="size-total">{g.totalQuantity}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ))}
-        </div>
+        <SizeGrids
+          groups={filtered}
+          subtitle={(g) =>
+            [g.category, pieces(g.totalQuantity), fmt(g.totalValue)].filter(Boolean).join(' · ')
+          }
+        />
       )}
 
-      {view === 'lines' && (
+      {view === 'lines' && filtered.length > 0 && (
         <div className="table-container">
           <table className="data-table">
             <thead>
@@ -146,7 +107,7 @@ export default function SalesReportSection({ data, fmt }) {
               )}
             </tbody>
             <tfoot>
-              <tr style={{ fontWeight: 700, borderTop: '2px solid var(--border)', background: 'var(--surface2)' }}>
+              <tr style={TOTAL_ROW_STYLE}>
                 <td colSpan={3}>Total</td>
                 <td style={{ textAlign: 'right' }}>{totalQuantity}</td>
                 <td style={{ textAlign: 'right' }}>{fmt(totalValue)}</td>

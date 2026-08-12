@@ -9,13 +9,97 @@ const num = (n) => Number(n) || 0
 const sum = (rows, pick) => rows.reduce((acc, r) => acc + num(pick(r)), 0)
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
 const pieces = (n) => `${num(n)} ${num(n) === 1 ? 'pc' : 'pcs'}`
+/** money() returns { text, value } in exports and a plain string on screen. */
+const moneyText = (cell) => (cell && typeof cell === 'object' ? cell.text ?? '' : String(cell ?? ''))
+
+/**
+ * What each report can leave out of a download. Every report offers the same
+ * kind of choice the sales report does, so Reports.jsx renders one modal for
+ * all of them. Ids are shared: 'both' is always valid, 'lines' is always the
+ * detail table(s), 'grids'/'summary' is the report's headline shape.
+ */
+export const REPORT_EXPORT_LAYOUTS = {
+  'sales-report': [
+    { id: 'grids', label: 'Size grids only', hint: 'One block per product and colour, sizes across the top — the client format.' },
+    { id: 'lines', label: 'Size line table only', hint: 'One row per size with quantity and revenue, for reconciling figures.' },
+    { id: 'both', label: 'Both', hint: 'Size grids first, then the size line table.' },
+  ],
+  'warehouse-report': [
+    { id: 'grids', label: 'Size grids only', hint: 'Warehouse stock as one block per product and colour, sizes across the top. Needs a single warehouse selected.' },
+    { id: 'lines', label: 'Detail tables only', hint: 'Warehouse balances, product lines and the transfer history as flat tables.' },
+    { id: 'both', label: 'Both', hint: 'Size grids first, then the detail tables.' },
+  ],
+  'stock-alerts': [
+    { id: 'grids', label: 'Size grids only', hint: 'Stock on hand as one block per product and colour, sizes across the top.' },
+    { id: 'lines', label: 'Stock line table only', hint: 'One row per stock line with quantity, alert level and status.' },
+    { id: 'both', label: 'Both', hint: 'Size grids first, then the stock line table.' },
+  ],
+  payments: [
+    { id: 'summary', label: 'Summary only', hint: 'Week totals without the day-by-day table.' },
+    { id: 'lines', label: 'Daily breakdown only', hint: 'One row per day with transactions and revenue.' },
+    { id: 'both', label: 'Both', hint: 'Summary figures first, then the daily breakdown.' },
+  ],
+  'profit-loss': [
+    { id: 'summary', label: 'Figures only', hint: 'The profit and loss lines without the per-outlet breakdown.' },
+    { id: 'lines', label: 'Branch breakdown only', hint: 'Discounts and shipping per outlet.' },
+    { id: 'both', label: 'Both', hint: 'Figures first, then the per-outlet breakdown.' },
+  ],
+  'user-report': [
+    { id: 'summary', label: 'Summary only', hint: 'Team totals without the per-user table.' },
+    { id: 'lines', label: 'User table only', hint: 'One row per user with sales count and revenue.' },
+    { id: 'both', label: 'Both', hint: 'Team totals first, then the per-user table.' },
+  ],
+}
+
+export function exportLayoutsFor(type) {
+  return REPORT_EXPORT_LAYOUTS[type] || []
+}
+
+/**
+ * The profit & loss lines, in one place so the on-screen figures table and the
+ * export list exactly the same rows. `money` formats a currency amount — the
+ * export passes makeMoney() (a { text, value } cell), the screen passes fmt().
+ */
+export function profitLossFigures(data = {}, money = (n) => n) {
+  return [
+    { label: 'Sales (completed)', value: money(data.salesMade) },
+    { label: 'Sales returns', value: money(data.salesReturns) },
+    { label: 'Net revenue', value: money(data.netRevenue) },
+    { label: 'Total discounts (on sales)', value: money(data.totalDiscountApplied) },
+    { label: 'Total shipping (charged)', value: money(data.totalShippingCharges) },
+    { label: 'Outstanding (partial invoices)', value: money(data.outstandingReceivables) },
+    { label: 'Open partial invoices #', value: num(data.partiallyPaidSalesCount) },
+    { label: 'Inventory purchases', value: money(data.inventoryPurchases) },
+    { label: 'Purchase returns', value: money(data.purchaseReturns) },
+    { label: 'Total expenses', value: money(data.totalExpenses) },
+    { label: 'Payments received', value: money(data.totalPaymentsReceived) },
+    { label: 'Cost of goods sold', value: money(data.costOfGoodsSold) },
+    { label: 'Gross profit', value: money(data.grossProfit) },
+    {
+      label: 'Net profit',
+      value: money(data.netProfit),
+      color: num(data.netProfit) >= 0 ? 'var(--success)' : 'var(--danger)',
+    },
+    { label: 'Completed sales #', value: num(data.completedTransactionCount) },
+    { label: 'Refunded sales #', value: num(data.refundedTransactionCount) },
+  ]
+}
 
 /**
  * Turn a loaded report payload into the shared export model
  * (see utils/reportExport.js). Used by both the CSV and the PDF download.
+ *
+ * `layout` picks what goes in the file (see REPORT_EXPORT_LAYOUTS): 'both'
+ * keeps everything, 'lines' keeps only the detail table(s), and
+ * 'grids'/'summary' keeps only the headline shape.
  */
 export function buildReportModel({ type, data, title, meta, money, layout = 'both' }) {
   const model = { title, filename: type, meta, sections: [] }
+
+  // 'grids'/'summary' = headline shape only, 'lines' = detail table(s), 'both'.
+  const wantHead = layout !== 'lines'
+  const wantLines = layout !== 'grids' && layout !== 'summary'
+  if (layout && layout !== 'both') model.filename = `${type}-${layout}`
 
   if (type === 'sales-report') {
     const rows = Array.isArray(data) ? data : []
@@ -44,23 +128,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
       ],
     })
 
-    // 'grids' = the size blocks only, 'lines' = the flat table only, 'both'.
-    const wantGrids = layout !== 'lines'
-    const wantLines = layout !== 'grids'
-    model.filename = layout === 'both' ? type : `${type}-${layout}`
-
-    if (wantGrids) model.sections.push({
-      kind: 'matrix',
-      title: 'Quantity sold by product and size',
-      groups: groups.map((g) => ({
-        title: g.product,
-        subtitle: [g.category, pieces(g.totalQuantity), money(g.totalValue).text]
-          .filter(Boolean)
-          .join(' · '),
-        cells: g.cells.map((c) => ({ label: c.label, value: num(c.quantity) })),
-        total: num(g.totalQuantity),
-      })),
-    })
+    if (wantHead) model.sections.push(sizeMatrixSection(groups, money, 'Quantity sold by product and size'))
 
     if (wantLines) {
       const detail = groups.flatMap((g) =>
@@ -80,62 +148,62 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
 
   if (type === 'payments') {
     const days = data.dailyBreakdown || []
-    model.sections.push({
-      kind: 'stats',
-      title: 'Summary',
-      items: [
-        { label: 'Weekly revenue', value: money(data.totalRevenue) },
-        { label: 'Transactions', value: num(data.totalTransactions) },
-      ],
-    })
-    model.sections.push({
-      kind: 'table',
-      title: 'Daily revenue',
-      columns: ['Date', 'Transactions', 'Revenue'],
-      align: ['left', 'right', 'right'],
-      rows: days.map((d) => [
-        { text: fmtDate(d.date), value: d.date },
-        num(d.transactions),
-        money(d.revenue),
-      ]),
-      footer: days.length
-        ? ['Total', sum(days, (d) => d.transactions), money(sum(days, (d) => d.revenue))]
-        : null,
-    })
+    const daysWithSales = days.filter((d) => num(d.revenue) > 0)
+    const best = days.reduce((b, d) => (!b || num(d.revenue) > num(b.revenue) ? d : b), null)
+
+    if (wantHead) {
+      model.sections.push({
+        kind: 'stats',
+        title: 'Summary',
+        items: [
+          { label: 'Weekly revenue', value: money(data.totalRevenue) },
+          { label: 'Transactions', value: num(data.totalTransactions) },
+          { label: 'Trading days', value: daysWithSales.length },
+          {
+            label: 'Avg per trading day',
+            value: money(daysWithSales.length ? num(data.totalRevenue) / daysWithSales.length : 0),
+          },
+          { label: 'Best day', value: best ? `${fmtDate(best.date)} — ${moneyText(money(best.revenue))}` : '—' },
+        ],
+      })
+    }
+
+    if (wantLines) {
+      model.sections.push({
+        kind: 'table',
+        title: 'Daily revenue',
+        columns: ['Date', 'Transactions', 'Revenue'],
+        align: ['left', 'right', 'right'],
+        rows: days.map((d) => [
+          { text: fmtDate(d.date), value: d.date },
+          num(d.transactions),
+          money(d.revenue),
+        ]),
+        footer: days.length
+          ? ['Total', sum(days, (d) => d.transactions), money(sum(days, (d) => d.revenue))]
+          : null,
+      })
+    }
     return model
   }
 
   if (type === 'profit-loss') {
-    model.sections.push({
-      kind: 'stats',
-      title: 'Summary',
-      items: [
-        { label: 'Sales (completed)', value: money(data.salesMade) },
-        { label: 'Sales returns', value: money(data.salesReturns) },
-        { label: 'Net revenue', value: money(data.netRevenue) },
-        { label: 'Total discounts (on sales)', value: money(data.totalDiscountApplied) },
-        { label: 'Total shipping (charged)', value: money(data.totalShippingCharges) },
-        { label: 'Outstanding (partial invoices)', value: money(data.outstandingReceivables) },
-        { label: 'Open partial invoices #', value: num(data.partiallyPaidSalesCount) },
-        { label: 'Inventory purchases', value: money(data.inventoryPurchases) },
-        { label: 'Purchase returns', value: money(data.purchaseReturns) },
-        { label: 'Total expenses', value: money(data.totalExpenses) },
-        { label: 'Payments received', value: money(data.totalPaymentsReceived) },
-        { label: 'Cost of goods sold', value: money(data.costOfGoodsSold) },
-        { label: 'Gross profit', value: money(data.grossProfit) },
-        { label: 'Net profit', value: money(data.netProfit) },
-        { label: 'Completed sales #', value: num(data.completedTransactionCount) },
-        { label: 'Refunded sales #', value: num(data.refundedTransactionCount) },
-      ],
-    })
-    if (num(data.outstandingReceivables) > 0.02) {
+    if (wantHead) {
       model.sections.push({
-        kind: 'note',
-        text: `Open balances on partial checkouts: ${money(data.outstandingReceivables).text} still owed across ${num(data.partiallyPaidSalesCount)} invoice(s). That cash is not reflected in Payments received until it is settled.`,
+        kind: 'stats',
+        title: 'Summary',
+        items: profitLossFigures(data, money).map((f) => ({ label: f.label, value: f.value })),
       })
+      if (num(data.outstandingReceivables) > 0.02) {
+        model.sections.push({
+          kind: 'note',
+          text: `Open balances on partial checkouts: ${moneyText(money(data.outstandingReceivables))} still owed across ${num(data.partiallyPaidSalesCount)} invoice(s). That cash is not reflected in Payments received until it is settled.`,
+        })
+      }
     }
+
     const rows = data.discountShippingByBranch || []
-    if (rows.length) {
+    if (wantLines && rows.length) {
       model.sections.push({
         kind: 'table',
         title: `Discounts & shipping ${data.branchId == null ? 'by branch' : 'for branch'}`,
@@ -154,46 +222,94 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
 
   if (type === 'user-report') {
     const rows = Array.isArray(data) ? data : []
-    model.sections.push({
-      kind: 'table',
-      title: 'Sales by user',
-      columns: ['#', 'Name', 'Username', 'Sales', 'Revenue'],
-      align: ['right', 'left', 'left', 'right', 'right'],
-      rows: rows.map((c, i) => [i + 1, c.fullName, c.username, num(c.totalSales), money(c.totalRevenue)]),
-      footer: rows.length
-        ? ['', 'Total', '', sum(rows, (c) => c.totalSales), money(sum(rows, (c) => c.totalRevenue))]
-        : null,
-    })
+    const totalSales = sum(rows, (c) => c.totalSales)
+    const totalRevenue = sum(rows, (c) => c.totalRevenue)
+
+    if (wantHead) {
+      model.sections.push({
+        kind: 'stats',
+        title: 'Summary',
+        items: [
+          { label: 'Users selling', value: rows.length },
+          { label: 'Sales closed', value: totalSales },
+          { label: 'Revenue', value: money(totalRevenue) },
+          { label: 'Average sale', value: money(totalSales ? totalRevenue / totalSales : 0) },
+          { label: 'Top user', value: rows[0]?.fullName || rows[0]?.username || '—' },
+        ],
+      })
+    }
+
+    if (wantLines) {
+      model.sections.push({
+        kind: 'table',
+        title: 'Sales by user',
+        columns: ['#', 'Name', 'Username', 'Sales', 'Revenue', 'Share'],
+        align: ['right', 'left', 'left', 'right', 'right', 'right'],
+        rows: rows.map((c, i) => [
+          i + 1,
+          c.fullName,
+          c.username,
+          num(c.totalSales),
+          money(c.totalRevenue),
+          totalRevenue ? `${((num(c.totalRevenue) / totalRevenue) * 100).toFixed(1)}%` : '—',
+        ]),
+        footer: rows.length
+          ? ['', 'Total', '', totalSales, money(totalRevenue), totalRevenue ? '100%' : '—']
+          : null,
+      })
+    }
     return model
   }
 
   if (type === 'stock-alerts') {
     const rows = data.inventory || []
+    const groups = groupProductsBySize(
+      rows.map((i) => ({
+        name: i.product?.name,
+        category: i.product?.category,
+        quantity: i.quantity,
+        value: 0,
+      })),
+    )
+
     model.sections.push({
       kind: 'stats',
       title: 'Summary',
       items: [
         { label: 'Low stock items', value: num(data.lowStockCount) },
         { label: 'Stock lines listed', value: rows.length },
+        { label: 'Products', value: groups.length },
         { label: 'Pieces on hand', value: sum(rows, (i) => i.quantity) },
       ],
     })
-    model.sections.push({
-      kind: 'table',
-      title: 'Stock levels',
-      columns: ['#', 'Product', 'Category', 'Branch', 'Stock', 'Alert level', 'Supplier', 'Status'],
-      align: ['right', 'left', 'left', 'left', 'right', 'right', 'left', 'left'],
-      rows: rows.map((i, idx) => [
-        idx + 1,
-        i.product?.name ?? '—',
-        i.product?.category ?? '—',
-        i.branch?.name ?? '—',
-        num(i.quantity),
-        num(i.lowStockAlert),
-        i.supplier || '—',
-        i.isLowStock ? 'Low' : 'OK',
-      ]),
-    })
+
+    if (wantHead) {
+      model.sections.push(
+        sizeMatrixSection(groups, money, 'Pieces on hand by product and size', { withValue: false }),
+      )
+    }
+
+    if (wantLines) {
+      model.sections.push({
+        kind: 'table',
+        title: 'Stock levels',
+        columns: ['#', 'Product', 'Category', 'Branch', 'Stock', 'Alert level', 'Supplier', 'Status'],
+        align: ['right', 'left', 'left', 'left', 'right', 'right', 'left', 'left'],
+        rows: rows.map((i, idx) => [
+          idx + 1,
+          i.product?.name ?? '—',
+          i.product?.category ?? '—',
+          i.branch?.name ?? '—',
+          num(i.quantity),
+          num(i.lowStockAlert),
+          i.supplier || '—',
+          i.isLowStock ? 'Low' : 'OK',
+        ]),
+        footer: rows.length
+          ? ['', 'Total', '', '', sum(rows, (i) => i.quantity), '', '', `${rows.filter((i) => i.isLowStock).length} low`]
+          : null,
+      })
+    }
     return model
   }
 
@@ -227,52 +343,129 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         { label: 'Branch → Warehouse', value: money(te.branchToWarehouseCost) },
       ],
     })
-    model.sections.push({
-      kind: 'table',
-      title: 'Warehouse balances',
-      columns: ['#', 'Warehouse', 'Linked outlet', 'SKU lines', 'Pieces', 'Value (cost)', 'Note'],
-      align: ['right', 'left', 'left', 'right', 'right', 'right', 'left'],
-      rows: sums.map((s, i) => [
-        i + 1,
-        s.warehouseName,
-        [s.branchName ?? '—', s.location].filter(Boolean).join(' · '),
-        num(s.distinctSkus),
-        num(s.totalPieces),
-        money(s.totalCostValue),
-        oneLine(s.stockNote) || '—',
-      ]),
-    })
-    if (lines.length) {
+
+    if (wantHead) {
+      const groups = groupProductsBySize(
+        lines.map((p) => ({
+          name: p.name,
+          category: p.category,
+          quantity: p.quantity,
+          value: p.lineCostValue,
+        })),
+      )
+      if (!groups.length) {
+        model.sections.push({
+          kind: 'note',
+          text: 'Size grids need a single warehouse in scope — pick one in the Warehouse filter above and download again.',
+        })
+      } else {
+        model.sections.push(sizeMatrixSection(groups, money, 'Stock on hand by product and size'))
+      }
+    }
+
+    if (wantLines) {
       model.sections.push({
         kind: 'table',
-        title: 'Product detail (single warehouse)',
-        columns: ['#', 'Product', 'Category', 'Qty', 'Unit cost', 'Line value'],
-        align: ['right', 'left', 'left', 'right', 'right', 'right'],
-        rows: lines.map((p, i) => [
-          i + 1, p.name, p.category ?? '—', num(p.quantity), money(p.unitCostPrice), money(p.lineCostValue),
+        title: 'Warehouse balances',
+        columns: ['#', 'Warehouse', 'Linked outlet', 'SKU lines', 'Pieces', 'Value (cost)', 'Note'],
+        align: ['right', 'left', 'left', 'right', 'right', 'right', 'left'],
+        rows: sums.map((s, i) => [
+          i + 1,
+          s.warehouseName,
+          [s.branchName ?? '—', s.location].filter(Boolean).join(' · '),
+          num(s.distinctSkus),
+          num(s.totalPieces),
+          money(s.totalCostValue),
+          oneLine(s.stockNote) || '—',
         ]),
+        footer: sums.length
+          ? [
+              '',
+              'Total',
+              '',
+              sum(sums, (s) => s.distinctSkus),
+              sum(sums, (s) => s.totalPieces),
+              money(sum(sums, (s) => s.totalCostValue)),
+              '',
+            ]
+          : null,
+      })
+
+      if (lines.length) {
+        model.sections.push({
+          kind: 'table',
+          title: 'Product detail (single warehouse)',
+          columns: ['#', 'Product', 'Category', 'Qty', 'Unit cost', 'Line value'],
+          align: ['right', 'left', 'left', 'right', 'right', 'right'],
+          rows: lines.map((p, i) => [
+            i + 1, p.name, p.category ?? '—', num(p.quantity), money(p.unitCostPrice), money(p.lineCostValue),
+          ]),
+          footer: [
+            '',
+            'Total',
+            '',
+            sum(lines, (p) => p.quantity),
+            '',
+            money(sum(lines, (p) => p.lineCostValue)),
+          ],
+        })
+      }
+
+      model.sections.push({
+        kind: 'table',
+        title: 'Transfer history',
+        columns: ['#', 'When', 'Route', 'Product', 'Qty', 'Cost', 'From', 'To', 'By', 'Note'],
+        align: ['right', 'left', 'left', 'left', 'right', 'right', 'left', 'left', 'left', 'left'],
+        rows: xfers.map((t, i) => [
+          i + 1,
+          { text: fmtDateTime(t.createdAt), value: t.createdAt ?? '' },
+          t.routeHint || 'Transfer',
+          t.productName,
+          num(t.quantity),
+          money(t.totalCostRecorded),
+          t.fromLabel ?? '—',
+          t.toLabel ?? '—',
+          t.transferredByName ?? '—',
+          oneLine(t.note) || '—',
+        ]),
+        footer: xfers.length
+          ? [
+              '',
+              'Total',
+              '',
+              '',
+              sum(xfers, (t) => t.quantity),
+              money(sum(xfers, (t) => t.totalCostRecorded)),
+              '',
+              '',
+              '',
+              '',
+            ]
+          : null,
       })
     }
-    model.sections.push({
-      kind: 'table',
-      title: 'Transfer history',
-      columns: ['#', 'When', 'Route', 'Product', 'Qty', 'Cost', 'From', 'To', 'By', 'Note'],
-      align: ['right', 'left', 'left', 'left', 'right', 'right', 'left', 'left', 'left', 'left'],
-      rows: xfers.map((t, i) => [
-        i + 1,
-        { text: fmtDateTime(t.createdAt), value: t.createdAt ?? '' },
-        t.routeHint || 'Transfer',
-        t.productName,
-        num(t.quantity),
-        money(t.totalCostRecorded),
-        t.fromLabel ?? '—',
-        t.toLabel ?? '—',
-        t.transferredByName ?? '—',
-        oneLine(t.note) || '—',
-      ]),
-    })
     return model
   }
 
   return model
+}
+
+/** The size x quantity blocks shared by the sales, warehouse and stock reports. */
+function sizeMatrixSection(groups, money, title, { withValue = true } = {}) {
+  return {
+    kind: 'matrix',
+    title,
+    groups: groups.map((g) => ({
+      title: g.product,
+      subtitle: [
+        g.category,
+        pieces(g.totalQuantity),
+        withValue ? moneyText(money(g.totalValue)) : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      cells: g.cells.map((c) => ({ label: c.label, value: num(c.quantity) })),
+      total: num(g.totalQuantity),
+    })),
+  }
 }

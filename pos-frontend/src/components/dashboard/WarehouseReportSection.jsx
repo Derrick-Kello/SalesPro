@@ -11,28 +11,28 @@ import {
   TableSelectHeader,
 } from '../table/TableColumns'
 import { fmtDateTime } from '../../utils/dateFormat'
+import { groupProductsBySize } from '../../utils/sizeBreakdown'
+import {
+  ReportEmpty,
+  ReportSearch,
+  ReportStats,
+  ReportTabs,
+  SizeGrids,
+  TOTAL_ROW_STYLE,
+  filterRows,
+  filterSizeGroups,
+  pieces,
+} from './reportUi'
 
-function filterRows(rows, search, fields) {
-  const q = search.trim().toLowerCase()
-  if (!q) return rows
-  return rows.filter((row) =>
-    fields.some((fn) => String(fn(row) ?? '').toLowerCase().includes(q))
-  )
-}
+const num = (n) => Number(n) || 0
 
-function TableSearchInput({ value, onChange, placeholder }) {
-  return (
-    <div className="search-bar" style={{ marginBottom: 10 }}>
-      <input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        style={{ width: '100%' }}
-      />
-    </div>
-  )
-}
-
+/**
+ * Warehouse report body. Same shape as the sales report: sub-tabs, headline
+ * figures, a search box per view. The size grids fold the per-warehouse product
+ * lines back into one block per product/colour (sizes across the top), which is
+ * only possible once a single warehouse is in scope — the backend only sends
+ * `productLines` then.
+ */
 export default function WarehouseReportSection({ data, fmt, title, onRefresh }) {
   const { can } = usePermissions()
   const { showError, showSuccess } = useAlert()
@@ -48,6 +48,23 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
   const lines = data.productLines || []
   const xfers = data.transferHistory || []
   const te = data.transferEconomics || {}
+
+  const hasProductDetail = lines.length > 0
+  const [view, setView] = useState('balances')
+  const activeView = !hasProductDetail && (view === 'grids' || view === 'products') ? 'balances' : view
+
+  const groups = useMemo(
+    () =>
+      groupProductsBySize(
+        lines.map((p) => ({
+          name: p.name,
+          category: p.category,
+          quantity: p.quantity,
+          value: p.lineCostValue,
+        })),
+      ),
+    [lines],
+  )
 
   const filteredSums = useMemo(
     () =>
@@ -67,6 +84,11 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
         (row) => row.category,
       ]),
     [lines, searchProducts]
+  )
+
+  const filteredGroups = useMemo(
+    () => filterSizeGroups(groups, searchProducts),
+    [groups, searchProducts]
   )
 
   const filteredXfers = useMemo(
@@ -91,6 +113,23 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
   } = useTableSelection(filteredXfers, (t) => t.id)
 
   const fmtDt = (iso) => fmtDateTime(iso)
+
+  const balanceTotals = filteredSums.reduce(
+    (acc, s) => ({
+      skus: acc.skus + num(s.distinctSkus),
+      qty: acc.qty + num(s.totalPieces),
+      value: acc.value + num(s.totalCostValue),
+    }),
+    { skus: 0, qty: 0, value: 0 }
+  )
+  const lineTotals = filteredLines.reduce(
+    (acc, p) => ({ qty: acc.qty + num(p.quantity), value: acc.value + num(p.lineCostValue) }),
+    { qty: 0, value: 0 }
+  )
+  const xferTotals = filteredXfers.reduce(
+    (acc, t) => ({ qty: acc.qty + num(t.quantity), value: acc.value + num(t.totalCostRecorded) }),
+    { qty: 0, value: 0 }
+  )
 
   async function deleteSelectedTransfers() {
     if (!selectedIds.length) return
@@ -160,71 +199,110 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
           </div>
         )}
 
-        <div className="stats-grid" style={{ marginBottom: 22 }}>
-          <div className="stat-card"><div className="stat-label">Warehouses listed</div><div className="stat-value">{r.warehousesListed ?? sums.length ?? 0}</div></div>
-          <div className="stat-card"><div className="stat-label">SKU lines (Σ rows)</div><div className="stat-value">{r.distinctSkusHedged ?? '—'}</div></div>
-          <div className="stat-card"><div className="stat-label">Pieces on hand (Σ)</div><div className="stat-value">{r.totalPieces ?? 0}</div></div>
-          <div className="stat-card success"><div className="stat-label">Warehouse stock value</div><div className="stat-value">{fmt(r.totalCostValue ?? 0)}</div></div>
-        </div>
-
-        <h3 style={{ margin: '8px 0 12px', fontSize: 15, fontWeight: 700 }}>Transfer economics (recorded cost)</h3>
-        <div className="stats-grid" style={{ marginBottom: 24 }}>
-          <div className="stat-card"><div className="stat-label">Transfers in view</div><div className="stat-value">{te.totalLines ?? 0}</div></div>
-          <div className="stat-card"><div className="stat-label">Total movement value</div><div className="stat-value">{fmt(te.totalCostRecorded ?? 0)}</div></div>
-          <div className="stat-card"><div className="stat-label">WH outbound</div><div className="stat-value">{fmt(te.outboundFromWarehouseCost ?? 0)}</div></div>
-          <div className="stat-card"><div className="stat-label">Inbound at WH</div><div className="stat-value">{fmt(te.inboundToWarehouseCost ?? 0)}</div></div>
-        </div>
-
-        <h3 style={{ margin: '8px 0 12px', fontSize: 15, fontWeight: 700 }}>Warehouse balances</h3>
-        <TableSearchInput
-          value={searchBalances}
-          onChange={setSearchBalances}
-          placeholder="Search warehouse, branch, note…"
+        <ReportTabs
+          value={activeView}
+          onChange={setView}
+          tabs={[
+            { id: 'balances', label: 'Balances', count: filteredSums.length },
+            hasProductDetail && { id: 'grids', label: 'Size grids', count: filteredGroups.length },
+            hasProductDetail && { id: 'products', label: 'Product lines', count: filteredLines.length },
+            { id: 'transfers', label: 'Transfers', count: filteredXfers.length },
+            { id: 'economics', label: 'Economics' },
+          ]}
         />
-        <div className="table-container" style={{ marginBottom: lines.length ? 28 : 20 }}>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th style={{ width: 44, textAlign: 'center' }}>#</th>
-                <th>Warehouse</th>
-                <th>Linked outlet</th>
-                <th style={{ textAlign: 'right' }}>SKU lines</th>
-                <th style={{ textAlign: 'right' }}>Pieces</th>
-                <th style={{ textAlign: 'right' }}>Value (cost)</th>
-                <th>Note</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredSums.length === 0 && (
-                <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
-                    No warehouses match this filter.
-                  </td>
-                </tr>
-              )}
-              {filteredSums.map((row, idx) => (
-                <tr key={row.warehouseId}>
-                  <TableNumberCell index={idx} />
-                  <td style={{ fontWeight: 600 }}>{row.warehouseName}</td>
-                  <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>
-                    {row.branchName ?? '—'}{row.location ? ` · ${row.location}` : ''}
-                  </td>
-                  <td style={{ textAlign: 'right' }}>{row.distinctSkus ?? 0}</td>
-                  <td style={{ textAlign: 'right' }}>{row.totalPieces ?? 0}</td>
-                  <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(row.totalCostValue ?? 0)}</td>
-                  <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 280 }}>
-                    {row.stockNote ?? '—'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
 
-        {lines.length > 0 && (
-          <div style={{ marginBottom: 28 }}>
-            <h3 style={{ margin: '0 0 12px', fontSize: 15, fontWeight: 700 }}>Product detail (single warehouse)</h3>
-            <TableSearchInput
+        <ReportStats
+          items={[
+            { label: 'Warehouses listed', value: r.warehousesListed ?? sums.length ?? 0 },
+            { label: 'SKU lines (Σ rows)', value: r.distinctSkusHedged ?? '—' },
+            { label: 'Pieces on hand (Σ)', value: r.totalPieces ?? 0 },
+            { label: 'Warehouse stock value', value: fmt(r.totalCostValue ?? 0), tone: 'success' },
+          ]}
+        />
+
+        {activeView === 'balances' && (
+          <>
+            <ReportSearch
+              value={searchBalances}
+              onChange={setSearchBalances}
+              placeholder="Search warehouse, branch, note…"
+            />
+            <div className="table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 44, textAlign: 'center' }}>#</th>
+                    <th>Warehouse</th>
+                    <th>Linked outlet</th>
+                    <th style={{ textAlign: 'right' }}>SKU lines</th>
+                    <th style={{ textAlign: 'right' }}>Pieces</th>
+                    <th style={{ textAlign: 'right' }}>Value (cost)</th>
+                    <th>Note</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredSums.length === 0 && (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
+                        No warehouses match this filter.
+                      </td>
+                    </tr>
+                  )}
+                  {filteredSums.map((row, idx) => (
+                    <tr key={row.warehouseId}>
+                      <TableNumberCell index={idx} />
+                      <td style={{ fontWeight: 600 }}>{row.warehouseName}</td>
+                      <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>
+                        {row.branchName ?? '—'}{row.location ? ` · ${row.location}` : ''}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>{row.distinctSkus ?? 0}</td>
+                      <td style={{ textAlign: 'right' }}>{row.totalPieces ?? 0}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(row.totalCostValue ?? 0)}</td>
+                      <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 280 }}>
+                        {row.stockNote ?? '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                {filteredSums.length > 0 && (
+                  <tfoot>
+                    <tr style={TOTAL_ROW_STYLE}>
+                      <td colSpan={3}>Total</td>
+                      <td style={{ textAlign: 'right' }}>{balanceTotals.skus}</td>
+                      <td style={{ textAlign: 'right' }}>{balanceTotals.qty}</td>
+                      <td style={{ textAlign: 'right' }}>{fmt(balanceTotals.value)}</td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </>
+        )}
+
+        {activeView === 'grids' && (
+          <>
+            <ReportSearch
+              value={searchProducts}
+              onChange={setSearchProducts}
+              placeholder="Search product, colour, category or size…"
+            />
+            {filteredGroups.length === 0
+              ? <ReportEmpty compact>No products match this search.</ReportEmpty>
+              : (
+                <SizeGrids
+                  groups={filteredGroups}
+                  subtitle={(g) =>
+                    [g.category, pieces(g.totalQuantity), fmt(g.totalValue)].filter(Boolean).join(' · ')
+                  }
+                />
+              )}
+          </>
+        )}
+
+        {activeView === 'products' && (
+          <>
+            <ReportSearch
               value={searchProducts}
               onChange={setSearchProducts}
               placeholder="Search product or category…"
@@ -260,81 +338,125 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
                     </tr>
                   ))}
                 </tbody>
+                {filteredLines.length > 0 && (
+                  <tfoot>
+                    <tr style={TOTAL_ROW_STYLE}>
+                      <td colSpan={3}>Total</td>
+                      <td style={{ textAlign: 'right' }}>{lineTotals.qty}</td>
+                      <td />
+                      <td style={{ textAlign: 'right' }}>{fmt(lineTotals.value)}</td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
-          </div>
+          </>
         )}
 
-        <h3 style={{ margin: '0 0 12px', fontSize: 15, fontWeight: 700 }}>Transfer history</h3>
-        <TableSearchInput
-          value={searchTransfers}
-          onChange={setSearchTransfers}
-          placeholder="Search product, route, from, to, note…"
-        />
-        {canDeleteTransfers && (
-          <TableBulkBar
-            selectedCount={selectedIds.length}
-            onDelete={deleteSelectedTransfers}
-            onClear={clear}
-            deleting={bulkDeleting}
-            entityLabel="transfer"
-          />
-        )}
-        <div className="table-container">
-          <table className="data-table">
-            <thead>
-              <tr>
-                {canDeleteTransfers && (
-                  <TableSelectHeader
-                    checked={allSelected}
-                    disabled={!filteredXfers.length || bulkDeleting}
-                    onChange={toggleAll}
-                  />
-                )}
-                <th style={{ width: 44, textAlign: 'center' }}>#</th>
-                <th>When</th>
-                <th>Route</th>
-                <th>Product</th>
-                <th style={{ textAlign: 'right' }}>Qty</th>
-                <th style={{ textAlign: 'right' }}>Cost</th>
-                <th>From</th>
-                <th>To</th>
-                <th>By</th>
-                <th>Note</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredXfers.length === 0 && (
-                <tr>
-                  <td colSpan={canDeleteTransfers ? 11 : 10} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
-                    No transfers found for this filter.
-                  </td>
-                </tr>
-              )}
-              {filteredXfers.map((t, idx) => (
-                <tr key={t.id}>
-                  {canDeleteTransfers && (
-                    <TableSelectCell
-                      checked={selectedIds.includes(t.id)}
-                      disabled={bulkDeleting}
-                      onChange={(c) => toggle(t.id, c)}
-                    />
+        {activeView === 'transfers' && (
+          <>
+            <ReportSearch
+              value={searchTransfers}
+              onChange={setSearchTransfers}
+              placeholder="Search product, route, from, to, note…"
+            />
+            {canDeleteTransfers && (
+              <TableBulkBar
+                selectedCount={selectedIds.length}
+                onDelete={deleteSelectedTransfers}
+                onClear={clear}
+                deleting={bulkDeleting}
+                entityLabel="transfer"
+              />
+            )}
+            <div className="table-container">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    {canDeleteTransfers && (
+                      <TableSelectHeader
+                        checked={allSelected}
+                        disabled={!filteredXfers.length || bulkDeleting}
+                        onChange={toggleAll}
+                      />
+                    )}
+                    <th style={{ width: 44, textAlign: 'center' }}>#</th>
+                    <th>When</th>
+                    <th>Route</th>
+                    <th>Product</th>
+                    <th style={{ textAlign: 'right' }}>Qty</th>
+                    <th style={{ textAlign: 'right' }}>Cost</th>
+                    <th>From</th>
+                    <th>To</th>
+                    <th>By</th>
+                    <th>Note</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredXfers.length === 0 && (
+                    <tr>
+                      <td colSpan={canDeleteTransfers ? 11 : 10} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
+                        No transfers found for this filter.
+                      </td>
+                    </tr>
                   )}
-                  <TableNumberCell index={idx} />
-                  <td style={{ fontSize: 12.5, whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>{fmtDt(t.createdAt)}</td>
-                  <td><span className="badge badge-info">{t.routeHint || 'Transfer'}</span></td>
-                  <td style={{ fontWeight: 600 }}>{t.productName}</td>
-                  <td style={{ textAlign: 'right' }}>{t.quantity}</td>
-                  <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(t.totalCostRecorded ?? 0)}</td>
-                  <td>{t.fromLabel}</td>
-                  <td>{t.toLabel}</td>
-                  <td style={{ fontSize: 13 }}>{t.transferredByName ?? '—'}</td>
-                  <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 180 }}>{t.note ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  {filteredXfers.map((t, idx) => (
+                    <tr key={t.id}>
+                      {canDeleteTransfers && (
+                        <TableSelectCell
+                          checked={selectedIds.includes(t.id)}
+                          disabled={bulkDeleting}
+                          onChange={(c) => toggle(t.id, c)}
+                        />
+                      )}
+                      <TableNumberCell index={idx} />
+                      <td style={{ fontSize: 12.5, whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>{fmtDt(t.createdAt)}</td>
+                      <td><span className="badge badge-info">{t.routeHint || 'Transfer'}</span></td>
+                      <td style={{ fontWeight: 600 }}>{t.productName}</td>
+                      <td style={{ textAlign: 'right' }}>{t.quantity}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(t.totalCostRecorded ?? 0)}</td>
+                      <td>{t.fromLabel}</td>
+                      <td>{t.toLabel}</td>
+                      <td style={{ fontSize: 13 }}>{t.transferredByName ?? '—'}</td>
+                      <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 180 }}>{t.note ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                {filteredXfers.length > 0 && (
+                  <tfoot>
+                    <tr style={TOTAL_ROW_STYLE}>
+                      {canDeleteTransfers && <td />}
+                      <td colSpan={4}>Total</td>
+                      <td style={{ textAlign: 'right' }}>{xferTotals.qty}</td>
+                      <td style={{ textAlign: 'right' }}>{fmt(xferTotals.value)}</td>
+                      <td colSpan={4} />
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+          </>
+        )}
+
+        {activeView === 'economics' && (
+          <>
+            <h3 style={{ margin: '0 0 12px', fontSize: 15, fontWeight: 700 }}>
+              Transfer economics (recorded cost, filtered period × scope)
+            </h3>
+            <ReportStats
+              items={[
+                { label: 'Transfers in view', value: te.totalLines ?? 0 },
+                { label: 'Total movement value', value: fmt(te.totalCostRecorded ?? 0) },
+                { label: 'Cost arriving at warehouses', value: fmt(te.inboundToWarehouseCost ?? 0) },
+                { label: 'Cost leaving warehouses', value: fmt(te.outboundFromWarehouseCost ?? 0) },
+                { label: 'Warehouse → Warehouse', value: fmt(te.warehouseToWarehouseCost ?? 0) },
+                { label: 'Warehouse → Branch', value: fmt(te.warehouseToBranchCost ?? 0) },
+                { label: 'Branch → Warehouse', value: fmt(te.branchToWarehouseCost ?? 0) },
+              ]}
+              style={{ marginBottom: 8 }}
+            />
+          </>
+        )}
       </div>
     </>
   )
