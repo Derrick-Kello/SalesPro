@@ -29,17 +29,51 @@ export function ReportTabs({ tabs, value, onChange }) {
   )
 }
 
+/**
+ * How much room a stat card needs. Money grows without bound ("GH₵305945.83"
+ * is four times the width of "132"), so rather than clip the figure the card
+ * claims extra grid columns and the type steps down.
+ *
+ * Width is per card, but the type size is shared across the row: a KPI row
+ * where every value is set at a different size reads as noise, and the short
+ * figures end up shouting louder than the big ones. Both land as data
+ * attributes — see .stats-grid / .stat-value in index.css.
+ */
+const SIZE_STEPS = [
+  { max: 7, len: 'sm', span: null },
+  { max: 11, len: 'md', span: null },
+  { max: 16, len: 'lg', span: '2' },
+  { max: Infinity, len: 'xl', span: '3' },
+]
+
+const stepFor = (value) => {
+  const n = String(value ?? '').length
+  return SIZE_STEPS.findIndex((s) => n <= s.max)
+}
+
+export function statCardSizing(value, groupValues) {
+  const own = SIZE_STEPS[stepFor(value)]
+  const groupStep = groupValues?.length
+    ? SIZE_STEPS[Math.max(...groupValues.map(stepFor))]
+    : own
+  return own.span ? { 'data-len': groupStep.len, 'data-span': own.span } : { 'data-len': groupStep.len }
+}
+
 /** Headline figures. `tone` maps to the existing stat-card modifiers. */
 export function ReportStats({ items, style }) {
+  const shown = (items || []).filter(Boolean)
+  const values = shown.map((it) => it.value)
   return (
     <div className="stats-grid" style={{ marginBottom: 20, ...style }}>
-      {(items || []).filter(Boolean).map((it) => (
-        <div key={it.label} className={`stat-card${it.tone ? ` ${it.tone}` : ''}`}>
+      {shown.map((it) => (
+        <div
+          key={it.label}
+          className={`stat-card${it.tone ? ` ${it.tone}` : ''}`}
+          {...statCardSizing(it.value, values)}
+        >
           <div className="stat-label">{it.label}</div>
           <div className="stat-value" style={it.color ? { color: it.color } : undefined}>{it.value}</div>
-          {it.sub != null && (
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>{it.sub}</div>
-          )}
+          {it.sub != null && <div className="stat-sub">{it.sub}</div>}
         </div>
       ))}
     </div>

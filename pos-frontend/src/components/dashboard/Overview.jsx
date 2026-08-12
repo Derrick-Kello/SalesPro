@@ -8,13 +8,18 @@ import {
 } from 'recharts'
 import { fmtDate } from '../../utils/dateFormat'
 import { DollarSign, ShoppingBag, TrendingDown, AlertTriangle, RefreshCw } from 'lucide-react'
+import { statCardSizing } from './reportUi'
 
 const PIE_COLORS = ['#0066CC','#28A745','#E07900','#D93025','#0891B2','#6366F1','#EC4899','#14B8A6']
 const POLL_INTERVAL = 30_000 // 30 seconds
 
-function StatCard({ icon: Icon, label, value, color }) {
+function StatCard({ icon: Icon, label, value, color, groupValues }) {
   return (
-    <div className="stat-card" style={{ borderTop: `3px solid ${color}` }}>
+    <div
+      className="stat-card"
+      style={{ borderTop: `3px solid ${color}` }}
+      {...statCardSizing(value, groupValues)}
+    >
       <div className="stat-icon" style={{ color }}><Icon size={20} strokeWidth={2} /></div>
       <div className="stat-label">{label}</div>
       <div className="stat-value">{value}</div>
@@ -88,12 +93,18 @@ export default function Overview() {
         </div>
       </div>
 
-      {/* Stat cards */}
+      {/* Stat cards — one type size across the row, widths per value (see statCardSizing) */}
       <div className="stats-grid" style={{ marginBottom: 24 }}>
-        <StatCard icon={DollarSign}    label="Sales Today"         value={fmt(stats?.salesToday ?? 0)}    color="var(--primary)" />
-        <StatCard icon={ShoppingBag}   label="Transactions Today"  value={stats?.transactionsToday ?? 0}  color="var(--success)" />
-        <StatCard icon={TrendingDown}  label="Expenses This Month" value={fmt(stats?.totalExpenses ?? 0)} color="var(--danger)" />
-        <StatCard icon={AlertTriangle} label="Low Stock Alerts"    value={stats?.lowStockCount ?? 0}      color="var(--warning)" />
+        {(() => {
+          const cards = [
+            { icon: DollarSign,    label: 'Sales Today',         value: fmt(stats?.salesToday ?? 0),    color: 'var(--primary)' },
+            { icon: ShoppingBag,   label: 'Transactions Today',  value: stats?.transactionsToday ?? 0,  color: 'var(--success)' },
+            { icon: TrendingDown,  label: 'Expenses This Month', value: fmt(stats?.totalExpenses ?? 0), color: 'var(--danger)' },
+            { icon: AlertTriangle, label: 'Low Stock Alerts',    value: stats?.lowStockCount ?? 0,      color: 'var(--warning)' },
+          ]
+          const values = cards.map(c => c.value)
+          return cards.map(c => <StatCard key={c.label} {...c} groupValues={values} />)
+        })()}
       </div>
 
       {/* Charts row */}
