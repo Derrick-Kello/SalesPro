@@ -9,6 +9,7 @@ import PaymentsReportSection from './PaymentsReportSection'
 import ProfitLossReportSection from './ProfitLossReportSection'
 import UserReportSection from './UserReportSection'
 import StockAlertsSection from './StockAlertsSection'
+import BranchesReportSection from './BranchesReportSection'
 import Modal from '../Modal'
 import { fmtDate } from '../../utils/dateFormat'
 import DateRangeFilter from '../DateRangeFilter'
@@ -34,10 +35,14 @@ export default function Reports({ subSection = 'sales-report' }) {
   const [exportFormat, setExportFormat] = useState(null)
   const [exportLayout, setExportLayout] = useState('both')
 
-  const effectiveBranchId =
-    subSection === 'warehouse-report'
-      ? (isAdmin ? (reportBranchId ?? null) : (isManager ? user?.branchId : null))
-      : (isAdmin ? (reportBranchId ?? selectedBranchId) : (isManager ? user?.branchId : null))
+  // The warehouse report has no branch picker — warehouses are their own
+  // ledger and outlet-level figures live on the Branches Report instead. Admins
+  // therefore always see every warehouse; managers stay scoped to their branch.
+  const branchPickerReport = subSection !== 'warehouse-report'
+
+  const effectiveBranchId = branchPickerReport
+    ? (isAdmin ? (reportBranchId ?? selectedBranchId) : (isManager ? user?.branchId : null))
+    : (isAdmin ? null : (isManager ? user?.branchId : null))
 
   // Admins pick a branch from this list; managers only need it so exports can
   // name their branch (the picker below stays admin-only).
@@ -108,6 +113,8 @@ export default function Reports({ subSection = 'sales-report' }) {
         setData(await api.get(`/reports/cashiers${qs}`))
       } else if (subSection === 'stock-alerts') {
         setData(await api.get(`/reports/inventory${qs}`))
+      } else if (subSection === 'branches-report') {
+        setData(await api.get(`/reports/branches${qs}`))
       }
     } catch (err) {
       setData({ error: err.message })
@@ -123,6 +130,7 @@ export default function Reports({ subSection = 'sales-report' }) {
     'user-report': 'User Report',
     'stock-alerts': 'Product Quality & Stock Alerts',
     'warehouse-report': 'Warehouse Report',
+    'branches-report': 'Branches Report',
   }
 
   const canExport = !loading && !!data && !data.error
@@ -139,7 +147,10 @@ export default function Reports({ subSection = 'sales-report' }) {
       `Period: ${startDate || endDate ? `${startDate ? fmtDate(startDate) : 'start'} → ${endDate ? fmtDate(endDate) : 'today'}` : 'All time'}`,
       `Branch: ${branchLabel}`,
     ]
-    if (subSection === 'warehouse-report') meta.push(`Warehouse: ${warehouseLabel}`)
+    if (subSection === 'warehouse-report') {
+      meta[1] = `Scope: ${isAdmin ? 'All warehouses' : branchLabel}`
+      meta.push(`Warehouse: ${warehouseLabel}`)
+    }
     if (subSection === 'payments') meta[0] = 'Period: last 7 days'
     if (subSection === 'stock-alerts') meta[0] = 'Period: current stock levels'
     meta.push(`Amounts in ${currency?.code || ''}`.trim())
@@ -176,7 +187,7 @@ export default function Reports({ subSection = 'sales-report' }) {
       <div className="section-header" style={{ marginBottom: 16 }}>
         <h2>{titles[subSection] || 'Reports'}</h2>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          {isAdmin && branches.length > 0 && (
+          {isAdmin && branchPickerReport && branches.length > 0 && (
             <select
               value={reportBranchId ?? ''}
               onChange={e => setReportBranchId(e.target.value ? parseInt(e.target.value) : null)}
@@ -202,7 +213,7 @@ export default function Reports({ subSection = 'sales-report' }) {
               ))}
             </select>
           )}
-          {(subSection === 'sales-report' || subSection === 'payments' || subSection === 'profit-loss' || subSection === 'user-report' || subSection === 'warehouse-report') && (
+          {subSection !== 'stock-alerts' && (
             <DateRangeFilter
               startDate={startDate}
               endDate={endDate}
@@ -315,6 +326,7 @@ function ReportBody({ type, data, fmt, title = '', onRefresh }) {
   if (type === 'profit-loss') return <ProfitLossReportSection data={data} fmt={fmt} />
   if (type === 'user-report') return <UserReportSection data={data} fmt={fmt} />
   if (type === 'stock-alerts') return <StockAlertsSection data={data} />
+  if (type === 'branches-report') return <BranchesReportSection data={data} fmt={fmt} title={title} />
 
   if (type === 'warehouse-report') {
     return (

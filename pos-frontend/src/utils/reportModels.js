@@ -29,6 +29,11 @@ export const REPORT_EXPORT_LAYOUTS = {
     { id: 'lines', label: 'Detail tables only', hint: 'Warehouse balances, product lines and the transfer history as flat tables.' },
     { id: 'both', label: 'Both', hint: 'Size grids first, then the detail tables.' },
   ],
+  'branches-report': [
+    { id: 'grids', label: 'Size grids only', hint: 'Outlet stock as one block per product and colour, sizes across the top. Needs a single branch selected.' },
+    { id: 'lines', label: 'Detail tables only', hint: 'Branch profiles, product lines and the staff list as flat tables.' },
+    { id: 'both', label: 'Both', hint: 'Size grids first, then the detail tables.' },
+  ],
   'stock-alerts': [
     { id: 'grids', label: 'Size grids only', hint: 'Stock on hand as one block per product and colour, sizes across the top.' },
     { id: 'lines', label: 'Stock line table only', hint: 'One row per stock line with quantity, alert level and status.' },
@@ -307,6 +312,166 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         ]),
         footer: rows.length
           ? ['', 'Total', '', '', sum(rows, (i) => i.quantity), '', '', `${rows.filter((i) => i.isLowStock).length} low`]
+          : null,
+      })
+    }
+    return model
+  }
+
+  if (type === 'branches-report') {
+    const r = data.rollup || {}
+    const t = data.trading || {}
+    const sums = data.summaries || []
+    const lines = data.productLines || []
+    const staff = data.staff || []
+
+    model.sections.push({
+      kind: 'stats',
+      title: 'Summary',
+      items: [
+        { label: 'Branches listed', value: num(r.branchesListed ?? sums.length) },
+        { label: 'Active branches', value: num(r.activeBranches) },
+        { label: 'Staff on the books', value: num(r.staffCount) },
+        { label: 'Staff without a branch', value: num(r.unassignedStaff) },
+        { label: 'Warehouses without a branch', value: num(r.unlinkedWarehouses) },
+        { label: 'SKU lines', value: num(r.distinctSkus) },
+        { label: 'Pieces on shelves', value: num(r.totalPieces) },
+        { label: 'Stock value (cost)', value: money(r.totalStockValue) },
+        { label: 'Stock value (retail)', value: money(r.totalRetailValue) },
+        { label: 'Low stock lines', value: num(r.lowStockLines) },
+      ],
+    })
+    model.sections.push({
+      kind: 'stats',
+      title: 'Trading in the selected period',
+      items: [
+        { label: 'Sales closed', value: num(t.salesCount) },
+        { label: 'Revenue', value: money(t.salesRevenue) },
+        { label: 'Items sold', value: num(t.itemsSold) },
+        { label: 'Average sale', value: money(t.averageSale) },
+        { label: 'Discounts given', value: money(t.totalDiscount) },
+        { label: 'Shipping charged', value: money(t.totalShipping) },
+        { label: 'Expenses', value: money(t.totalExpenses) },
+        { label: 'Revenue less expenses', value: money(t.netOfExpenses) },
+        { label: 'Transfers in', value: num(t.transfersIn) },
+        { label: 'Transfers out', value: num(t.transfersOut) },
+      ],
+    })
+
+    if (wantHead) {
+      const groups = groupProductsBySize(
+        lines.map((p) => ({
+          name: p.name,
+          category: p.category,
+          quantity: p.quantity,
+          value: p.lineCostValue,
+        })),
+      )
+      if (!groups.length) {
+        model.sections.push({
+          kind: 'note',
+          text: 'Size grids need a single branch in scope — pick one in the branch filter above and download again.',
+        })
+      } else {
+        model.sections.push(sizeMatrixSection(groups, money, 'Stock on hand by product and size'))
+      }
+    }
+
+    if (wantLines) {
+      model.sections.push({
+        kind: 'table',
+        title: 'Branch profiles and figures',
+        columns: [
+          '#', 'Branch', 'Location', 'Phone', 'Status', 'Opened', 'Staff', 'Warehouses',
+          'SKU lines', 'Pieces', 'Stock value', 'Low lines', 'Sales', 'Revenue', 'Expenses',
+        ],
+        align: [
+          'right', 'left', 'left', 'left', 'left', 'left', 'right', 'right',
+          'right', 'right', 'right', 'right', 'right', 'right', 'right',
+        ],
+        rows: sums.map((b, i) => [
+          i + 1,
+          b.branchName,
+          b.location || '—',
+          b.phone || '—',
+          b.isActive ? 'Active' : 'Inactive',
+          { text: fmtDate(b.createdAt), value: b.createdAt ?? '' },
+          num(b.staffCount),
+          num(b.warehouseCount),
+          num(b.distinctSkus),
+          num(b.totalPieces),
+          money(b.totalStockValue),
+          num(b.lowStockLines),
+          num(b.salesCount),
+          money(b.salesRevenue),
+          money(b.totalExpenses),
+        ]),
+        footer: sums.length
+          ? [
+              '', 'Total', '', '', '', '',
+              sum(sums, (b) => b.staffCount),
+              sum(sums, (b) => b.warehouseCount),
+              sum(sums, (b) => b.distinctSkus),
+              sum(sums, (b) => b.totalPieces),
+              money(sum(sums, (b) => b.totalStockValue)),
+              sum(sums, (b) => b.lowStockLines),
+              sum(sums, (b) => b.salesCount),
+              money(sum(sums, (b) => b.salesRevenue)),
+              money(sum(sums, (b) => b.totalExpenses)),
+            ]
+          : null,
+      })
+
+      if (lines.length) {
+        model.sections.push({
+          kind: 'table',
+          title: 'Product detail (single branch)',
+          columns: ['#', 'Product', 'Category', 'Qty', 'Alert level', 'Unit cost', 'Line value', 'Supplier', 'Status'],
+          align: ['right', 'left', 'left', 'right', 'right', 'right', 'right', 'left', 'left'],
+          rows: lines.map((p, i) => [
+            i + 1,
+            p.name,
+            p.category ?? '—',
+            num(p.quantity),
+            num(p.lowStockAlert),
+            money(p.unitCostPrice),
+            money(p.lineCostValue),
+            p.supplier || '—',
+            p.isLowStock ? 'Low' : 'OK',
+          ]),
+          footer: [
+            '', 'Total', '',
+            sum(lines, (p) => p.quantity),
+            '', '',
+            money(sum(lines, (p) => p.lineCostValue)),
+            '',
+            `${lines.filter((p) => p.isLowStock).length} low`,
+          ],
+        })
+      }
+
+      model.sections.push({
+        kind: 'table',
+        title: 'Staff by branch',
+        columns: ['#', 'Name', 'Username', 'Role', 'Branch', 'Sales', 'Revenue', 'Status'],
+        align: ['right', 'left', 'left', 'left', 'left', 'right', 'right', 'left'],
+        rows: staff.map((u, i) => [
+          i + 1,
+          u.fullName,
+          u.username,
+          u.role,
+          u.branchName ?? '—',
+          num(u.salesCount),
+          money(u.salesRevenue),
+          u.isActive ? 'Active' : 'Disabled',
+        ]),
+        footer: staff.length
+          ? [
+              '', 'Total', '', '', '',
+              sum(staff, (u) => u.salesCount),
+              money(sum(staff, (u) => u.salesRevenue)),
+              '',
+            ]
           : null,
       })
     }

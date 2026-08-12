@@ -83,6 +83,7 @@ const SIDEBAR = [
       { key: 'report-stock',       label: 'Stock Alerts',  icon: AlertTriangle },
       { key: 'report-users',       label: 'User Report',   icon: UserCog },
       { key: 'report-warehouse',   label: 'Warehouse',     icon: Warehouse },
+      { key: 'report-branches',    label: 'Branches',      icon: GitBranch },
     ],
   },
   { key: 'settings', label: 'Settings', icon: SettingsIcon, perm: 'settings.access' },
@@ -95,6 +96,7 @@ const REPORT_MAP = {
   'report-stock':       'stock-alerts',
   'report-users':       'user-report',
   'report-warehouse':   'warehouse-report',
+  'report-branches':    'branches-report',
 }
 
 // Maps tab keys to their component. Products has multiple modes sharing the same
