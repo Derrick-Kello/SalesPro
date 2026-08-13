@@ -28,6 +28,36 @@ const prisma = require("./prisma/client");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Refuse to boot if the schema was never applied. Without this the server
+// starts "successfully" and then fails every single request with P2021,
+// because the fixups below swallow their own errors.
+async function assertSchemaExists() {
+  const [check] = await prisma.$queryRawUnsafe(
+    `SELECT to_regclass('public.users') AS users,
+            to_regclass('public._prisma_migrations') AS migrations`
+  );
+
+  if (check.users) return;
+
+  console.error(
+    [
+      "",
+      "[startup] FATAL: the database has no schema.",
+      `[startup] The "users" table is missing${
+        check.migrations ? "" : ", and so is _prisma_migrations"
+      }.`,
+      "[startup] Nothing will work until the migrations are applied:",
+      "[startup]",
+      "[startup]     npx prisma migrate deploy",
+      "[startup]",
+      "[startup] On Render, set the build command to: npm install && npm run build",
+      "[startup] (both DATABASE_URL and DIRECT_URL must be set on the service)",
+      "",
+    ].join("\n")
+  );
+  process.exit(1);
+}
+
 async function fixupDatabase() {
   try {
     const result = await prisma.$executeRawUnsafe(
@@ -116,8 +146,14 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: "Something went wrong on the server" });
 });
 
-fixupDatabase().then(() => {
-  app.listen(PORT, () => {
-    console.log(`POS server running on http://localhost:${PORT}`);
+assertSchemaExists()
+  .then(fixupDatabase)
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`POS server running on port ${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error("[startup] FATAL: could not reach the database:", err.message);
+    process.exit(1);
   });
-});
