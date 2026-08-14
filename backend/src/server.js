@@ -28,13 +28,35 @@ const prisma = require("./prisma/client");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+const isUnreachable = (err) =>
+  err?.code === "P1001" || /Can't reach database server/i.test(err?.message || "");
+
+// Waking a suspended Neon compute takes a few seconds; don't mistake that for
+// a broken deploy.
+async function withRetry(fn, attempts = 6, delayMs = 5000) {
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!isUnreachable(err) || i === attempts) throw err;
+      console.log(`[startup] database asleep, retrying (${i}/${attempts - 1})...`);
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+}
+
 // Refuse to boot if the schema was never applied. Without this the server
 // starts "successfully" and then fails every single request with P2021,
 // because the fixups below swallow their own errors.
 async function assertSchemaExists() {
-  const [check] = await prisma.$queryRawUnsafe(
-    `SELECT to_regclass('public.users') AS users,
-            to_regclass('public._prisma_migrations') AS migrations`
+  // Neon suspends idle computes, so a cold start can refuse connections for a
+  // few seconds. Retry those - only a genuinely missing schema is fatal.
+  const [check] = await withRetry(() =>
+    // ::text matters - Prisma cannot deserialize a bare `regclass` column.
+    prisma.$queryRawUnsafe(
+      `SELECT to_regclass('public.users')::text AS users,
+              to_regclass('public._prisma_migrations')::text AS migrations`
+    )
   );
 
   if (check.users) return;
