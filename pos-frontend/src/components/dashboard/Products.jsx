@@ -307,7 +307,7 @@ export default function Products({ mode = 'all' }) {
       startY: 22,
       head: [['#', 'Name', 'Category', 'Tags', 'Cost Price', 'Selling Price', 'Barcode', 'Stock']],
       body: filtered.map(p => [
-        p.id, p.name, p.category,
+        p.id, productDisplayName(p), p.category,
         (p.tags || []).length === 0
           ? '—'
           : (p.tags || [])
@@ -332,7 +332,7 @@ export default function Products({ mode = 'all' }) {
   function exportExcel() {
     const rows = filtered.map(p => ({
       ID: p.id,
-      Name: p.name,
+      Name: productDisplayName(p),
       Category: p.category,
       Tags:
         (p.tags || []).length === 0
@@ -586,7 +586,7 @@ export default function Products({ mode = 'all' }) {
                   <TableSelectCell checked={selectedIds.includes(p.id)} onChange={(c) => toggle(p.id, c)} />
                 )}
                 <TableNumberCell index={idx} />
-                <td style={{ fontWeight: 600 }}>{p.name}</td>
+                <td style={{ fontWeight: 600 }}>{productDisplayName(p)}</td>
                 <td><span className="badge badge-info">{p.category}</span></td>
                 <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 200 }}>
                   {(p.tags || []).length === 0
