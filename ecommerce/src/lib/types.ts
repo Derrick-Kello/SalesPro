@@ -22,9 +22,25 @@ export interface ProductVariantGroups {
 	[group: string]: ProductTag[];
 }
 
+/**
+ * One colour of a garment. The catalogue keeps a separate product row per
+ * colour, so these are real product ids — picking one changes what goes in
+ * the cart, not just a label.
+ */
+export interface ProductVariant {
+	id: number;
+	variant: string;
+	price: number;
+	barcode: string | null;
+	branchStock: number;
+	inStock: boolean;
+}
+
 export interface Product {
 	id: number;
 	name: string;
+	/** Colour of this specific row, e.g. "Black". */
+	variant: string;
 	category: string;
 	price: number;
 	description: string;
@@ -33,6 +49,12 @@ export interface Product {
 	branchStock: number;
 	tags: ProductTag[];
 	variantGroups: ProductVariantGroups;
+	/** Sibling colours of the same garment, including this one. */
+	variants: ProductVariant[];
+	variantCount: number;
+	/** Cheapest / dearest priced colour in the group; 0 when none are priced. */
+	priceFrom: number;
+	priceTo: number;
 }
 
 export interface CartLine {

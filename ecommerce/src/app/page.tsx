@@ -33,17 +33,20 @@ export default async function HomePage() {
 			<Hero />
 
 			<section className="mx-auto max-w-6xl px-5 sm:px-8 py-12 sm:py-16">
-				<div className="flex flex-wrap items-end justify-between gap-3 mb-6">
+				<div className="flex flex-wrap items-end justify-between gap-3 mb-8">
 					<div>
-						<h2 className="font-display text-2xl sm:text-3xl font-semibold">
+						<span className="label-micro" style={{ color: "var(--color-muted)" }}>
+							The edit
+						</span>
+						<h2 className="font-display text-2xl sm:text-3xl font-medium mt-2">
 							In store now
 						</h2>
-						<p className="text-sm text-muted-brand mt-1">
+						<p className="text-sm text-muted-brand mt-1.5">
 							Live inventory from this branch — what you see is in stock today.
 						</p>
 					</div>
-					<Link href="/products" className="btn-brand-soft text-sm">
-						See all →
+					<Link href="/products" className="btn-brand-soft">
+						See all
 					</Link>
 				</div>
 
@@ -66,11 +69,15 @@ export default async function HomePage() {
 				)}
 
 				{categories.length > 0 && (
-					<div className="flex flex-wrap gap-2 mb-6">
+					<div className="flex flex-wrap gap-2 mb-8">
 						<Link
 							href="/products"
 							className="chip-brand"
-							style={{ background: "var(--color-primary)", color: "var(--color-primary-foreground)" }}
+							style={{
+								background: "var(--color-foreground)",
+								color: "var(--color-background)",
+								borderColor: "var(--color-foreground)",
+							}}
 						>
 							All
 						</Link>

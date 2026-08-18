@@ -1,8 +1,23 @@
 import { useEffect, useState } from 'react'
 import bwipjs from 'bwip-js'
+import jsPDF from 'jspdf'
 import Modal from './Modal'
-import { Printer } from 'lucide-react'
+import { Printer, Download } from 'lucide-react'
 import { useCurrency } from '../context/CurrencyContext'
+
+// Render one UPC-A barcode to a PNG data URL (used by the PDF download).
+function barcodePng(text) {
+  const canvas = document.createElement('canvas')
+  bwipjs.toCanvas(canvas, {
+    bcid: 'upca',
+    text,
+    scale: 3,
+    height: 10,
+    includetext: true,
+    textxalign: 'center',
+  })
+  return { src: canvas.toDataURL('image/png'), w: canvas.width, h: canvas.height }
+}
 
 // Each individual label renders barcode as an <img> (prints reliably vs canvas)
 function SingleLabel({ product }) {
@@ -48,6 +63,7 @@ function BarcodeLabel({ product, copies }) {
 }
 
 export default function BarcodePrintSheet({ products, onClose }) {
+  const { fmt } = useCurrency()
   // Only products that have a valid UPC-A barcode
   const eligible = products.filter(p => p.barcode && p.barcode.length === 12)
 
@@ -74,6 +90,65 @@ export default function BarcodePrintSheet({ products, onClose }) {
     window.print()
   }
 
+  // Build a printable A4 PDF of the selected labels (name / barcode / price),
+  // one entry per copy, laid out in a 3-column grid.
+  function handleDownload() {
+    if (toPrint.length === 0) return
+    try {
+      const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+      const pageW = 210, pageH = 297, margin = 10
+      const cols = 3
+      const colW = (pageW - margin * 2) / cols
+      const labelH = 32
+      const rowsPerPage = Math.floor((pageH - margin * 2) / labelH)
+      const perPage = cols * rowsPerPage
+
+      // Flatten selections into one label per copy.
+      const labels = []
+      for (const p of toPrint) {
+        const copies = selected[p.id]?.copies ?? 1
+        for (let i = 0; i < copies; i++) labels.push(p)
+      }
+
+      labels.forEach((p, idx) => {
+        const slot = idx % perPage
+        if (idx > 0 && slot === 0) doc.addPage()
+        const col = slot % cols
+        const row = Math.floor(slot / cols)
+        const x = margin + col * colW
+        const y = margin + row * labelH
+        const cx = x + colW / 2
+
+        // Product name (truncated to fit the label width).
+        doc.setFontSize(8)
+        let name = p.name || ''
+        while (name.length > 3 && doc.getTextWidth(name) > colW - 6) {
+          name = name.slice(0, -1)
+        }
+        if (name !== (p.name || '')) name = name.slice(0, -1) + '…'
+        doc.text(name, cx, y + 4, { align: 'center' })
+
+        // Barcode image, fitted into the label while keeping aspect ratio.
+        const { src, w, h } = barcodePng(p.barcode)
+        const maxW = colW - 8
+        const maxH = 15
+        let imgW = maxW
+        let imgH = (h / w) * imgW
+        if (imgH > maxH) { imgH = maxH; imgW = (w / h) * imgH }
+        doc.addImage(src, 'PNG', cx - imgW / 2, y + 6, imgW, imgH)
+
+        // Price.
+        doc.setFontSize(9)
+        doc.text(String(fmt(p.price)), cx, y + labelH - 4, { align: 'center' })
+      })
+
+      doc.save('barcodes.pdf')
+    } catch (e) {
+      console.error('Barcode PDF download failed:', e)
+      alert('Could not generate the barcode PDF. See console for details.')
+    }
+  }
+
   return (
     <Modal
       title="Print Barcodes"
@@ -81,6 +156,14 @@ export default function BarcodePrintSheet({ products, onClose }) {
       footer={
         <>
           <button className="btn btn-outline" onClick={onClose}>Cancel</button>
+          <button
+            className="btn btn-outline"
+            onClick={handleDownload}
+            disabled={toPrint.length === 0}
+            style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+          >
+            <Download size={14} strokeWidth={2} /> Download PDF
+          </button>
           <button
             className="btn btn-primary"
             onClick={handlePrint}

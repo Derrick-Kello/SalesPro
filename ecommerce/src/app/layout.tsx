@@ -46,7 +46,11 @@ export default async function RootLayout({
 							<CartProvider>
 								<BrandedShell theme={profile.theme}>
 									<Navbar />
-									<main className="flex-1">{children}</main>
+									{/* min-h keeps every page a full viewport tall, so the footer
+									    always lives below the fold and is reached by scrolling. */}
+									<main className="flex-1 flex flex-col min-h-[calc(100svh-4.5rem)]">
+										{children}
+									</main>
 									<Footer />
 								</BrandedShell>
 							</CartProvider>

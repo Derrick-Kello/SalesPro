@@ -4,6 +4,12 @@
 // and which products belong to them. This file only adds the *visual* layer
 // (logo, colors, layout variant, tagline, font) keyed by slug.
 //
+// Design language: premium-minimal. Every branch stays near-monochrome —
+// ink foregrounds on ivory/white paper with hairline borders. Branches are
+// differentiated by temperature (warm vs cool neutrals), radius and type,
+// NOT by loud color. `accent` is a muted tone reserved for small semantic
+// moments (low stock, errors, active links) and must never dominate a page.
+//
 // To add a new branch storefront WITHOUT a code change you can:
 //   1) Insert a Branch row in the database with the desired name (slug is
 //      derived as a kebab-cased version of the name).
@@ -28,28 +34,16 @@ export interface BranchTheme {
 	fontBody: string;
 }
 
-export interface BranchProfile {
-	slug: BranchSlug;
-	displayName: string;
-	tagline: string;
-	logoMark: string; // short text or initials shown in the navbar pill
-	heroEyebrow: string;
-	heroTitle: string;
-	heroSubtitle: string;
-	layout: LayoutVariant;
-	theme: BranchTheme;
-}
-
 export const DEFAULT_THEME: BranchTheme = {
-	primary: "#111111",
-	primaryForeground: "#ffffff",
-	secondary: "#f5f5f4",
-	accent: "#d97706",
-	background: "#ffffff",
-	foreground: "#0c0a09",
-	muted: "#737373",
-	border: "#e7e5e4",
-	radius: "0.75rem",
+	primary: "#161616",
+	primaryForeground: "#fdfdfc",
+	secondary: "#f4f4f2",
+	accent: "#8a7357",
+	background: "#fdfdfc",
+	foreground: "#161616",
+	muted: "#87847e",
+	border: "#e8e7e3",
+	radius: "0.125rem",
 	fontHeading: "var(--font-display)",
 	fontBody: "var(--font-body)",
 };
@@ -66,15 +60,16 @@ export const BRANCH_PROFILES: Record<BranchSlug, BranchProfile> = {
 			"Hand-finished kaftans, kente blends and ceremonial pieces — sourced from the Odeneho atelier and shipped across Ghana.",
 		layout: "boutique-grid",
 		theme: {
-			primary: "#7c2d12",
-			primaryForeground: "#fffbeb",
-			secondary: "#fef3c7",
-			accent: "#b45309",
-			background: "#fffaf0",
-			foreground: "#1c1917",
-			muted: "#78716c",
-			border: "#f1ddc1",
-			radius: "1rem",
+			// Warm monochrome: espresso ink on ivory paper, bronze accent.
+			primary: "#2a2018",
+			primaryForeground: "#faf7f2",
+			secondary: "#f1ede5",
+			accent: "#8a6b47",
+			background: "#faf8f4",
+			foreground: "#211a13",
+			muted: "#8a8175",
+			border: "#e5dfd3",
+			radius: "0.25rem",
 			fontHeading: "var(--font-display)",
 			fontBody: "var(--font-body)",
 		},
@@ -90,20 +85,33 @@ export const BRANCH_PROFILES: Record<BranchSlug, BranchProfile> = {
 			"A curated edit of resort wear, tailored separates and limited collaborations from the Madepa studio in East Legon.",
 		layout: "minimal-luxury",
 		theme: {
-			primary: "#0f172a",
-			primaryForeground: "#f8fafc",
-			secondary: "#f1f5f9",
-			accent: "#c026d3",
+			// Cool monochrome: pure ink on white, graphite accent, sharp corners.
+			primary: "#101012",
+			primaryForeground: "#fafafa",
+			secondary: "#f4f4f4",
+			accent: "#55565c",
 			background: "#ffffff",
-			foreground: "#0f172a",
-			muted: "#64748b",
-			border: "#e2e8f0",
-			radius: "0.5rem",
+			foreground: "#111113",
+			muted: "#83838a",
+			border: "#e7e7e6",
+			radius: "0rem",
 			fontHeading: "var(--font-display)",
 			fontBody: "var(--font-body)",
 		},
 	},
 };
+
+export interface BranchProfile {
+	slug: BranchSlug;
+	displayName: string;
+	tagline: string;
+	logoMark: string; // short text or initials shown in the navbar pill
+	heroEyebrow: string;
+	heroTitle: string;
+	heroSubtitle: string;
+	layout: LayoutVariant;
+	theme: BranchTheme;
+}
 
 export function getBranchProfile(slug: BranchSlug | null | undefined): BranchProfile {
 	const key = (slug || "").toLowerCase();

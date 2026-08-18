@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "pdf-reader": {
+      "source": "rightnow-ai/openfang",
+      "sourceType": "github",
+      "skillPath": "crates/openfang-skills/bundled/pdf-reader/SKILL.md",
+      "computedHash": "a71592684d67027fd21654898f58430158929faa2c1be552fb5b2b079bcab80a"
+    }
+  }
+}

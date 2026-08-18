@@ -1,4 +1,9 @@
-// Tenant detection proxy (Next 16's renamed middleware).
+// Tenant detection middleware.
+//
+// NOTE: this deliberately uses the legacy `middleware.ts` convention instead of
+// Next 16's `proxy.ts` — proxy files always run on the Node.js runtime, which
+// @opennextjs/cloudflare doesn't support. `middleware.ts` compiles to Edge
+// middleware, which is what the Cloudflare Workers deploy requires.
 //
 // Determines the active branch slug from the incoming hostname (or `?branch=`
 // query override during dev), and forwards it to all downstream handlers as
@@ -9,7 +14,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { slugFromHostname, slugFromQuery } from "@/lib/branchSlug";
 
-export default function proxy(req: NextRequest) {
+export default function middleware(req: NextRequest) {
 	const url = req.nextUrl;
 	const fromQuery = slugFromQuery(url);
 	const fromHost = slugFromHostname(req.headers.get("host"));

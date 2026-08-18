@@ -2,19 +2,29 @@
 
 /* Default theme variables. Each branch overrides these via inline styles
  * applied in <BrandedShell> so the entire UI (buttons, cards, navbar) reskins
- * without rebuilding any classes. */
+ * without rebuilding any classes.
+ *
+ * Design language: premium-minimal. Near-monochrome ink-on-paper palettes,
+ * hairline borders, uppercase micro-labels, generous whitespace. Shadows are
+ * whisper-quiet — structure comes from lines and space, not elevation. */
 :root {
-	--color-primary: #111111;
-	--color-primary-foreground: #ffffff;
-	--color-secondary: #f5f5f4;
-	--color-accent: #d97706;
-	--color-background: #ffffff;
-	--color-foreground: #0c0a09;
-	--color-muted: #737373;
-	--color-border: #e7e5e4;
-	--radius: 0.75rem;
+	--color-primary: #161616;
+	--color-primary-foreground: #fdfdfc;
+	--color-secondary: #f4f4f2;
+	--color-accent: #8a7357;
+	--color-background: #fdfdfc;
+	--color-foreground: #161616;
+	--color-muted: #87847e;
+	--color-border: #e8e7e3;
+	--radius: 0.125rem;
 	--font-heading: var(--font-display, Georgia, serif);
 	--font-body: var(--font-body, system-ui, sans-serif);
+
+	/* Whisper-quiet elevation — most surfaces rely on hairlines instead. */
+	--shadow-xs: 0 1px 2px color-mix(in oklab, var(--color-foreground) 4%, transparent);
+	--shadow-sm: 0 2px 10px color-mix(in oklab, var(--color-foreground) 5%, transparent);
+	--shadow-md: 0 6px 24px color-mix(in oklab, var(--color-foreground) 7%, transparent);
+	--shadow-lg: 0 12px 40px color-mix(in oklab, var(--color-foreground) 10%, transparent);
 }
 
 @theme inline {
@@ -31,11 +41,21 @@
 	--radius-brand: var(--radius);
 }
 
+html {
+	scroll-behavior: smooth;
+}
+
 html,
 body {
 	background: var(--color-background);
 	color: var(--color-foreground);
 	font-family: var(--font-body);
+	text-rendering: optimizeLegibility;
+}
+
+::selection {
+	background: var(--color-foreground);
+	color: var(--color-background);
 }
 
 h1,
@@ -43,7 +63,22 @@ h2,
 h3,
 .font-display {
 	font-family: var(--font-heading);
-	letter-spacing: -0.01em;
+	letter-spacing: -0.02em;
+}
+
+/* Uppercase micro-label — the quiet workhorse of premium typography. */
+.label-micro {
+	font-size: 0.68rem;
+	font-weight: 600;
+	letter-spacing: 0.18em;
+	text-transform: uppercase;
+}
+
+/* Accessible focus ring — a plain ink outline, no glow. */
+:focus-visible {
+	outline: 2px solid var(--color-foreground);
+	outline-offset: 2px;
+	box-shadow: none;
 }
 
 /* Reusable brand utility classes — all driven by the active branch's CSS vars. */
@@ -51,40 +86,51 @@ h3,
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 0.5rem;
-	padding: 0.7rem 1.25rem;
+	gap: 0.6rem;
+	padding: 0.85rem 1.75rem;
 	border-radius: var(--radius);
 	background: var(--color-primary);
 	color: var(--color-primary-foreground);
+	font-size: 0.72rem;
 	font-weight: 600;
-	letter-spacing: 0.01em;
-	transition: transform 0.15s ease, opacity 0.15s ease, background 0.2s ease;
-	border: 1px solid color-mix(in oklab, var(--color-primary) 80%, black);
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	cursor: pointer;
+	border: 1px solid var(--color-primary);
+	transition: background 0.25s ease, color 0.25s ease, border-color 0.25s ease, opacity 0.2s ease;
 }
 
 @utility btn-brand-soft {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 0.5rem;
-	padding: 0.6rem 1.1rem;
+	gap: 0.6rem;
+	padding: 0.8rem 1.5rem;
 	border-radius: var(--radius);
-	background: var(--color-secondary);
+	background: transparent;
 	color: var(--color-foreground);
-	font-weight: 500;
-	border: 1px solid var(--color-border);
-	transition: background 0.2s ease, border-color 0.2s ease;
+	font-size: 0.72rem;
+	font-weight: 600;
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	cursor: pointer;
+	border: 1px solid var(--color-foreground);
+	transition: background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
 }
 
 @utility btn-brand-ghost {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.4rem;
-	padding: 0.5rem 0.9rem;
+	padding: 0.5rem 0.8rem;
 	border-radius: var(--radius);
 	color: var(--color-foreground);
-	font-weight: 500;
-	transition: background 0.2s ease;
+	font-size: 0.72rem;
+	font-weight: 600;
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	cursor: pointer;
+	transition: color 0.2s ease, background 0.2s ease;
 }
 
 @utility card-brand {
@@ -93,42 +139,95 @@ h3,
 	border-radius: var(--radius);
 }
 
+@utility card-elevated {
+	background: var(--color-background);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius);
+	box-shadow: var(--shadow-xs);
+}
+
 @utility chip-brand {
 	display: inline-flex;
 	align-items: center;
-	padding: 0.2rem 0.65rem;
+	gap: 0.35rem;
+	padding: 0.32rem 0.85rem;
 	border-radius: 999px;
-	background: var(--color-secondary);
+	background: transparent;
 	color: var(--color-foreground);
-	font-size: 0.72rem;
-	font-weight: 500;
-	letter-spacing: 0.04em;
+	font-size: 0.66rem;
+	font-weight: 600;
+	letter-spacing: 0.14em;
 	text-transform: uppercase;
 	border: 1px solid var(--color-border);
+	transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+@utility input-brand {
+	width: 100%;
+	padding: 0.7rem 0.95rem;
+	font-size: 0.875rem;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius);
+	background: var(--color-background);
+	color: var(--color-foreground);
+	transition: border-color 0.2s ease;
 }
 
 @utility text-muted-brand {
 	color: var(--color-muted);
 }
 
-/* Base hover/active interactions */
+@utility divider-brand {
+	border-color: var(--color-border);
+}
+
+/* Base hover/active interactions — flat and composed; no lifting, no glow. */
 .btn-brand:hover {
-	background: color-mix(in oklab, var(--color-primary) 90%, white);
-	transform: translateY(-1px);
+	background: transparent;
+	color: var(--color-foreground);
+	border-color: var(--color-foreground);
 }
 .btn-brand:active {
-	transform: translateY(0);
+	opacity: 0.75;
 }
 .btn-brand:disabled {
-	opacity: 0.55;
+	opacity: 0.4;
 	cursor: not-allowed;
-	transform: none;
+	background: var(--color-primary);
+	color: var(--color-primary-foreground);
+	border-color: var(--color-primary);
 }
 .btn-brand-soft:hover {
-	background: color-mix(in oklab, var(--color-secondary) 80%, var(--color-primary) 10%);
+	background: var(--color-primary);
+	color: var(--color-primary-foreground);
+	border-color: var(--color-primary);
+}
+.btn-brand-soft:active {
+	opacity: 0.75;
+}
+.btn-brand-soft:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+	background: transparent;
+	color: var(--color-foreground);
 }
 .btn-brand-ghost:hover {
 	background: var(--color-secondary);
+}
+.chip-brand:hover {
+	border-color: var(--color-foreground);
+}
+.input-brand::placeholder {
+	color: color-mix(in oklab, var(--color-muted) 70%, transparent);
+}
+.input-brand:hover {
+	border-color: color-mix(in oklab, var(--color-border) 40%, var(--color-muted) 60%);
+}
+.input-brand:focus,
+.input-brand:focus-visible {
+	outline: none;
+	border-color: var(--color-foreground);
+	box-shadow: none;
 }
 
 /* Smooth loading shimmer for product skeletons */
@@ -140,7 +239,7 @@ h3,
 	background: linear-gradient(
 		90deg,
 		var(--color-secondary) 0%,
-		color-mix(in oklab, var(--color-secondary) 70%, white) 50%,
+		color-mix(in oklab, var(--color-secondary) 60%, var(--color-background)) 50%,
 		var(--color-secondary) 100%
 	);
 	background-size: 800px 100%;
@@ -148,3 +247,116 @@ h3,
 	border-radius: var(--radius);
 }
 
+/* Entrance animations — used for hero, grids and toasts. */
+@keyframes fade-up {
+	from {
+		opacity: 0;
+		transform: translateY(14px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+.animate-fade-up {
+	animation: fade-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-delay-1 { animation-delay: 0.08s; }
+.animate-delay-2 { animation-delay: 0.16s; }
+.animate-delay-3 { animation-delay: 0.24s; }
+.animate-delay-4 { animation-delay: 0.32s; }
+
+@keyframes toast-in {
+	from {
+		opacity: 0;
+		transform: translateX(16px);
+	}
+	to {
+		opacity: 1;
+		transform: translateX(0);
+	}
+}
+.animate-toast-in {
+	animation: toast-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pop-in {
+	0% {
+		opacity: 0;
+		transform: scale(0.6);
+	}
+	100% {
+		opacity: 1;
+		transform: scale(1);
+	}
+}
+.animate-pop-in {
+	animation: pop-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Animated footer ------------------------------------------------------- */
+
+/* Scroll-triggered reveal: children fade-rise once the footer enters view. */
+.footer-reveal {
+	opacity: 0;
+	transform: translateY(26px);
+	transition:
+		opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+		transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.footer-visible .footer-reveal {
+	opacity: 1;
+	transform: none;
+}
+.footer-visible .reveal-delay-1 { transition-delay: 0.1s; }
+.footer-visible .reveal-delay-2 { transition-delay: 0.2s; }
+.footer-visible .reveal-delay-3 { transition-delay: 0.3s; }
+.footer-visible .reveal-delay-4 { transition-delay: 0.4s; }
+
+/* Endless watermark marquee — the boutique wordmark drifting by, whisper-faint. */
+@keyframes footer-marquee {
+	from { transform: translateX(0); }
+	to { transform: translateX(-50%); }
+}
+.footer-marquee-track {
+	display: flex;
+	width: max-content;
+	animation: footer-marquee 60s linear infinite;
+	will-change: transform;
+}
+
+/* Ink underline that draws in from the left on hover. */
+.link-underline {
+	background-image: linear-gradient(currentColor, currentColor);
+	background-size: 0% 1px;
+	background-repeat: no-repeat;
+	background-position: left calc(100% - 1px);
+	transition: background-size 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+	padding-bottom: 2px;
+}
+.link-underline:hover {
+	background-size: 100% 1px;
+}
+
+/* Product card hover — no lift, no shadow. A slow image zoom and an ink
+ * underline are all a premium grid needs. */
+.product-card .product-media {
+	transition: transform 0.8s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease;
+}
+.product-card:hover .product-media {
+	transform: scale(1.045);
+}
+
+/* Respect users who prefer less motion. */
+@media (prefers-reduced-motion: reduce) {
+	html {
+		scroll-behavior: auto;
+	}
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
+}

@@ -1,6 +1,9 @@
 // Lightweight illustrated tile used as a product placeholder. The POS doesn't
-// store images yet, so we generate a deterministic gradient + monogram from the
-// product name so the grid still looks intentional rather than empty.
+// store images yet, so we generate a deterministic tonal tile + serif monogram
+// from the product name so the grid still looks intentional rather than empty.
+//
+// Palette is strictly neutral — warm and cool paper tones only — so the grid
+// reads as one composed collection instead of a patchwork of colors.
 
 interface Props {
 	name: string;
@@ -8,15 +11,15 @@ interface Props {
 	className?: string;
 }
 
-const PALETTES: [string, string][] = [
-	["#fde68a", "#b45309"],
-	["#bbf7d0", "#047857"],
-	["#bae6fd", "#0c4a6e"],
-	["#fbcfe8", "#9d174d"],
-	["#ddd6fe", "#5b21b6"],
-	["#fed7aa", "#7c2d12"],
-	["#cffafe", "#155e75"],
-	["#fecaca", "#7f1d1d"],
+const TONES: [string, string][] = [
+	["#efece6", "#5c554b"],
+	["#e9e7e2", "#4e4b45"],
+	["#f1eee9", "#6b6257"],
+	["#e6e4e0", "#514f4b"],
+	["#edeae3", "#5f5648"],
+	["#e8e6e3", "#55534f"],
+	["#f0ede7", "#665e51"],
+	["#eae8e4", "#4b4946"],
 ];
 
 function hashString(s: string) {
@@ -27,7 +30,8 @@ function hashString(s: string) {
 
 export function ProductImage({ name, category, className }: Props) {
 	const seed = hashString(`${name}|${category}`);
-	const [from, to] = PALETTES[seed % PALETTES.length];
+	const [paper, ink] = TONES[seed % TONES.length];
+	const angle = 150 + (seed % 40); // deterministic, barely-there variety
 	const initials = name
 		.split(/\s+/)
 		.slice(0, 2)
@@ -40,22 +44,29 @@ export function ProductImage({ name, category, className }: Props) {
 		<div
 			className={`relative overflow-hidden ${className || ""}`}
 			style={{
-				background: `linear-gradient(135deg, ${from}, ${to})`,
-				borderRadius: "calc(var(--radius) - 2px)",
+				background: `linear-gradient(${angle}deg, ${paper}, color-mix(in oklab, ${paper} 82%, ${ink}))`,
+				borderRadius: "var(--radius)",
 			}}
 		>
 			<div
-				className="absolute inset-0 flex items-center justify-center font-display font-semibold text-white/90"
-				style={{ fontSize: "clamp(2rem, 6vw, 3.5rem)" }}
+				className="absolute inset-0 flex items-center justify-center font-display select-none"
+				style={{
+					fontSize: "clamp(2rem, 6vw, 3.2rem)",
+					fontWeight: 500,
+					color: `color-mix(in oklab, ${ink} 55%, ${paper})`,
+					letterSpacing: "0.02em",
+				}}
 			>
 				{initials}
 			</div>
-			<div
-				className="absolute bottom-2 left-2 chip-brand"
-				style={{ background: "rgba(255,255,255,0.8)", color: "#1c1917", borderColor: "rgba(0,0,0,0.05)" }}
-			>
-				{category}
-			</div>
+			{category && (
+				<div
+					className="absolute bottom-2.5 left-2.5 label-micro"
+					style={{ color: `color-mix(in oklab, ${ink} 70%, ${paper})`, fontSize: "0.58rem" }}
+				>
+					{category}
+				</div>
+			)}
 		</div>
 	);
 }

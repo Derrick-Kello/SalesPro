@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { useBranch } from "@/components/BranchProvider";
 
 export default function SignupPage() {
 	return (
@@ -18,6 +19,7 @@ function SignupInner() {
 	const params = useSearchParams();
 	const next = params.get("next") || "/products";
 	const { signup, isAuthenticated } = useAuth();
+	const { profile } = useBranch();
 	const [name, setName] = useState("");
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
@@ -42,20 +44,54 @@ function SignupInner() {
 	}
 
 	return (
-		<section className="mx-auto max-w-md px-5 py-16">
-			<h1 className="font-display text-3xl font-semibold mb-2">Create your account</h1>
-			<p className="text-sm text-muted-brand mb-6">
-				Sign up to save your cart and continue shopping.
-			</p>
-			<form onSubmit={onSubmit} className="card-brand p-5 flex flex-col gap-3">
-				<Field label="Full name" value={name} onChange={setName} />
-				<Field label="Email" type="email" value={email} onChange={setEmail} />
-				<Field label="Password" type="password" value={password} onChange={setPassword} />
-				{error && <p className="text-sm" style={{ color: "var(--color-accent)" }}>{error}</p>}
+		<section className="mx-auto max-w-md px-5 py-16 animate-fade-up">
+			<div className="text-center mb-8">
+				<span
+					aria-hidden
+					className="inline-grid place-items-center w-12 h-12 mb-4 font-display font-medium text-lg border"
+					style={{
+						borderColor: "var(--color-foreground)",
+						color: "var(--color-foreground)",
+						borderRadius: "var(--radius)",
+					}}
+				>
+					{profile.logoMark}
+				</span>
+				<h1 className="font-display text-3xl font-medium mb-2">Create your account</h1>
+				<p className="text-sm text-muted-brand">
+					Join {profile.displayName} — save your bag, check out faster and never lose
+					your picks.
+				</p>
+			</div>
+			<form onSubmit={onSubmit} className="card-elevated p-6 flex flex-col gap-4">
+				<Field label="Full name" value={name} onChange={setName} autoComplete="name" />
+				<Field
+					label="Email"
+					type="email"
+					value={email}
+					onChange={setEmail}
+					autoComplete="email"
+				/>
+				<Field
+					label="Password"
+					type="password"
+					value={password}
+					onChange={setPassword}
+					autoComplete="new-password"
+				/>
+				{error && (
+					<p role="alert" className="text-sm" style={{ color: "#a13a2e" }}>
+						{error}
+					</p>
+				)}
 				<button type="submit" className="btn-brand justify-center">Sign up</button>
 				<p className="text-sm text-muted-brand text-center">
 					Already have an account?{" "}
-					<Link className="underline" href={`/login?next=${encodeURIComponent(next)}`}>
+					<Link
+						className="font-medium underline underline-offset-2"
+						style={{ color: "var(--color-foreground)" }}
+						href={`/login?next=${encodeURIComponent(next)}`}
+					>
 						Log in
 					</Link>
 				</p>
@@ -69,11 +105,13 @@ function Field({
 	value,
 	onChange,
 	type = "text",
+	autoComplete,
 }: {
 	label: string;
 	value: string;
 	onChange: (v: string) => void;
 	type?: string;
+	autoComplete?: string;
 }) {
 	return (
 		<label className="flex flex-col gap-1">
@@ -82,14 +120,9 @@ function Field({
 				type={type}
 				value={value}
 				onChange={(e) => onChange(e.target.value)}
-				className="px-3 py-2 text-sm focus:outline-none"
-				style={{
-					border: "1px solid var(--color-border)",
-					borderRadius: "var(--radius)",
-					background: "var(--color-background)",
-				}}
+				autoComplete={autoComplete}
+				className="input-brand"
 			/>
 		</label>
 	);
 }
-

@@ -96,11 +96,27 @@ function SuccessInner() {
 		<section className="mx-auto max-w-xl px-5 sm:px-8 py-20 text-center flex flex-col items-center gap-4">
 			{status === "verifying" && (
 				<>
-					<div className="skeleton w-16 h-16 rounded-full" />
-					<h1 className="font-display text-2xl font-semibold">Confirming your payment…</h1>
-					<p className="text-muted-brand text-sm">
+					<div
+						className="w-16 h-16 rounded-full grid place-items-center"
+						style={{ background: "var(--color-secondary)" }}
+					>
+						<svg
+							className="animate-spin"
+							width="24"
+							height="24"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="var(--color-primary)"
+							strokeWidth="2.5"
+							strokeLinecap="round"
+						>
+							<path d="M21 12a9 9 0 1 1-6.219-8.56" />
+						</svg>
+					</div>
+					<h1 className="font-display text-2xl font-medium">Confirming your payment…</h1>
+					<p className="text-muted-brand text-sm max-w-sm">
 						Hold tight while we verify with Paystack and reserve your items at{" "}
-						{profile.displayName}.
+						{profile.displayName}. Don&apos;t close this page.
 					</p>
 				</>
 			)}
@@ -109,28 +125,47 @@ function SuccessInner() {
 				<>
 					<div
 						aria-hidden
-						className="w-16 h-16 rounded-full grid place-items-center text-2xl"
+						className="w-20 h-20 rounded-full grid place-items-center animate-pop-in"
 						style={{
 							background: "var(--color-primary)",
 							color: "var(--color-primary-foreground)",
+							boxShadow: "var(--shadow-lg)",
 						}}
 					>
-						✓
+						<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+							<polyline points="20 6 9 17 4 12" />
+						</svg>
 					</div>
-					<h1 className="font-display text-3xl font-semibold">Order confirmed</h1>
-					<p className="text-muted-brand">
+					<h1 className="font-display text-3xl font-medium animate-fade-up">
+						Order confirmed
+					</h1>
+					<p className="text-muted-brand animate-fade-up animate-delay-1">
 						Thank you! We&apos;ve received your payment of{" "}
-						<strong>{formatMoney(order.grandTotal, order.currency)}</strong>.
+						<strong style={{ color: "var(--color-foreground)" }}>
+							{formatMoney(order.grandTotal, order.currency)}
+						</strong>
+						.
 					</p>
-					<dl className="card-brand p-5 text-sm grid grid-cols-2 gap-x-6 gap-y-2 w-full max-w-sm">
+					<dl className="card-elevated p-5 text-sm grid grid-cols-2 gap-x-6 gap-y-2.5 w-full max-w-sm text-left animate-fade-up animate-delay-2">
 						<dt className="text-muted-brand">Order number</dt>
-						<dd>#{order.orderId}</dd>
+						<dd className="font-semibold">#{order.orderId}</dd>
 						<dt className="text-muted-brand">Branch</dt>
-						<dd>{order.branch.name}</dd>
+						<dd className="font-medium">{order.branch.name}</dd>
 						<dt className="text-muted-brand">Reference</dt>
-						<dd className="break-all">{order.reference}</dd>
+						<dd className="break-all font-mono text-xs self-center">{order.reference}</dd>
 					</dl>
-					<Link href="/products" className="btn-brand mt-2">
+					<div
+						className="card-brand p-4 text-sm text-left w-full max-w-sm animate-fade-up animate-delay-3"
+						style={{ background: "var(--color-secondary)" }}
+					>
+						<div className="font-semibold mb-1.5">What happens next</div>
+						<ul className="flex flex-col gap-1 text-muted-brand text-xs leading-relaxed">
+							<li>1. {order.branch.name} packs your order from live stock.</li>
+							<li>2. We&apos;ll reach you on your phone to arrange delivery.</li>
+							<li>3. Keep your order number handy — it&apos;s your receipt.</li>
+						</ul>
+					</div>
+					<Link href="/products" className="btn-brand mt-2 animate-fade-up animate-delay-4">
 						Continue shopping
 					</Link>
 				</>
@@ -140,16 +175,16 @@ function SuccessInner() {
 				<>
 					<div
 						aria-hidden
-						className="w-16 h-16 rounded-full grid place-items-center text-2xl"
+						className="w-16 h-16 rounded-full grid place-items-center text-2xl animate-pop-in"
 						style={{
-							background: "var(--color-accent)",
-							color: "var(--color-primary-foreground)",
+							background: "#a13a2e",
+							color: "#faf7f2",
 						}}
 					>
 						!
 					</div>
-					<h1 className="font-display text-2xl font-semibold">Something went wrong</h1>
-					<p className="text-muted-brand text-sm">
+					<h1 className="font-display text-2xl font-medium">Something went wrong</h1>
+					<p className="text-muted-brand text-sm max-w-sm">
 						{error || "We couldn't confirm your order. If you were charged, contact support — we'll sort it out."}
 					</p>
 					<Link href="/cart" className="btn-brand-soft mt-2">
@@ -160,8 +195,8 @@ function SuccessInner() {
 
 			{status === "missing" && (
 				<>
-					<h1 className="font-display text-2xl font-semibold">No pending order</h1>
-					<p className="text-muted-brand text-sm">
+					<h1 className="font-display text-2xl font-medium">No pending order</h1>
+					<p className="text-muted-brand text-sm max-w-sm">
 						We didn&apos;t find a checkout in progress. If you completed payment, your
 						order may already be confirmed.
 					</p>

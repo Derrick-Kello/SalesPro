@@ -71,6 +71,7 @@ function mapPublicProduct(p, branchInv) {
   return {
     id: p.id,
     name: p.name,
+    variant: p.variant || "Standard",
     category: p.category,
     price: p.price,
     description: p.description || "",
@@ -80,6 +81,65 @@ function mapPublicProduct(p, branchInv) {
     tags,
     variantGroups,
   };
+}
+
+// The catalogue stores one product row per colour (size is baked into `name`),
+// so a plain listing renders the same garment many times over with nothing to
+// tell the cards apart. Everything below collapses same-name rows into a single
+// storefront product whose colours are selectable variants.
+
+function variantOf(p, branchInv) {
+  return {
+    id: p.id,
+    variant: p.variant || "Standard",
+    price: p.price,
+    barcode: p.barcode,
+    branchStock: branchInv?.quantity ?? 0,
+    inStock: (branchInv?.quantity ?? 0) > 0,
+  };
+}
+
+// The card links to — and is priced by — the variant a shopper is most likely
+// to want: in stock and actually priced, cheapest first. Unpriced rows (price 0
+// is "not yet priced" in this catalogue, not free) only win if nothing else is
+// left, so a group never advertises GHS 0.00 while a real price exists.
+function pickRepresentative(variants) {
+  const rank = (v) => (v.inStock ? 0 : 2) + (v.price > 0 ? 0 : 1);
+  return [...variants].sort(
+    (a, b) => rank(a) - rank(b) || (a.price || Infinity) - (b.price || Infinity) || a.id - b.id
+  )[0];
+}
+
+// `rows` are sibling products sharing a name, each carrying its own filtered
+// branchInventory. Returns one storefront product for the whole group.
+function mapProductGroup(rows) {
+  const variants = rows.map((p) => variantOf(p, p.branchInventory?.[0]));
+  const rep = pickRepresentative(variants);
+  const repRow = rows.find((p) => p.id === rep.id) || rows[0];
+  const base = mapPublicProduct(repRow, repRow.branchInventory?.[0]);
+  const priced = variants.filter((v) => v.price > 0).map((v) => v.price);
+
+  return {
+    ...base,
+    // Aggregate across the group so the card reflects the garment, not one colour.
+    inStock: variants.some((v) => v.inStock),
+    branchStock: variants.reduce((sum, v) => sum + v.branchStock, 0),
+    priceFrom: priced.length ? Math.min(...priced) : 0,
+    priceTo: priced.length ? Math.max(...priced) : 0,
+    variantCount: variants.length,
+    variants: variants.sort((a, b) => a.variant.localeCompare(b.variant)),
+  };
+}
+
+function groupProductsByName(products) {
+  const groups = new Map();
+  for (const p of products) {
+    // Same garment, differing only in casing/spacing, must still collapse.
+    const key = `${p.name.trim().toLowerCase()}|${p.category.trim().toLowerCase()}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  return [...groups.values()].map(mapProductGroup);
 }
 
 /**
@@ -180,6 +240,10 @@ router.get("/branch/:slug/products", async (req, res) => {
 
     const take = Math.min(parseInt(limit, 10) || 60, 200);
 
+    // `take` counts storefront products, which are colour groups — so the row
+    // limit cannot be pushed down into the query or a group would be returned
+    // half-populated (wrong "from" price, wrong stock, missing colours).
+    // The branch filter already bounds this to one branch's catalogue.
     const products = await prisma.product.findMany({
       where: { AND: conditions },
       include: {
@@ -187,10 +251,10 @@ router.get("/branch/:slug/products", async (req, res) => {
         branchInventory: { where: { branchId: branch.id } },
       },
       orderBy: [{ category: "asc" }, { name: "asc" }],
-      take,
+      take: 2000,
     });
 
-    res.json(products.map((p) => mapPublicProduct(p, p.branchInventory[0])));
+    res.json(groupProductsByName(products).slice(0, take));
   } catch (err) {
     console.error("[GET /storefront/branch/:slug/products]", err.message);
     res.status(500).json({ error: "Could not fetch products" });
@@ -218,7 +282,31 @@ router.get("/branch/:slug/products/:id", async (req, res) => {
       },
     });
     if (!product) return res.status(404).json({ error: "Product not found" });
-    res.json(mapPublicProduct(product, product.branchInventory[0]));
+
+    // Sibling colours of the same garment, so the page can offer a picker.
+    // Unlike the listing, price/stock stay those of the *requested* variant —
+    // the purchase panel meters quantity against the colour being bought.
+    const siblings = await prisma.product.findMany({
+      where: {
+        isActive: true,
+        name: { equals: product.name, mode: "insensitive" },
+        category: { equals: product.category, mode: "insensitive" },
+        branchInventory: { some: { branchId: branch.id } },
+      },
+      include: { branchInventory: { where: { branchId: branch.id } } },
+    });
+    const variants = siblings
+      .map((s) => variantOf(s, s.branchInventory[0]))
+      .sort((a, b) => a.variant.localeCompare(b.variant));
+    const priced = variants.filter((v) => v.price > 0).map((v) => v.price);
+
+    res.json({
+      ...mapPublicProduct(product, product.branchInventory[0]),
+      priceFrom: priced.length ? Math.min(...priced) : 0,
+      priceTo: priced.length ? Math.max(...priced) : 0,
+      variantCount: variants.length,
+      variants,
+    });
   } catch (err) {
     console.error("[GET /storefront/branch/:slug/products/:id]", err.message);
     res.status(500).json({ error: "Could not fetch product" });

@@ -8,11 +8,28 @@ import { ProductImage } from "./ProductImage";
 import { useAuth } from "./AuthProvider";
 import { useNotice } from "./NoticeProvider";
 
+const LOW_STOCK_THRESHOLD = 5;
+
 export function ProductCard({ product }: { product: Product }) {
 	const router = useRouter();
 	const { isAuthenticated } = useAuth();
 	const { notify } = useNotice();
 	const target = `/products/${product.id}`;
+	const lowStock =
+		product.inStock && product.branchStock > 0 && product.branchStock <= LOW_STOCK_THRESHOLD;
+
+	// One card per garment; colours live behind it. A group spanning several
+	// prices reads "from X" rather than picking one silently, and a group with
+	// no priced colour never advertises GHS 0.00.
+	const colourCount = product.variantCount ?? 1;
+	const from = product.priceFrom ?? product.price;
+	const to = product.priceTo ?? product.price;
+	const priceLabel =
+		from <= 0
+			? "Price on request"
+			: to > from
+				? `from ${formatMoney(from)}`
+				: formatMoney(from);
 
 	function handleClick(e: React.MouseEvent<HTMLAnchorElement>) {
 		if (isAuthenticated) return;
@@ -25,36 +42,71 @@ export function ProductCard({ product }: { product: Product }) {
 		<Link
 			href={isAuthenticated ? target : `/signup?next=${encodeURIComponent(target)}`}
 			onClick={handleClick}
-			className="group card-brand p-3 flex flex-col gap-3 transition hover:-translate-y-0.5"
-			style={{ boxShadow: "0 1px 0 rgba(0,0,0,0.02)" }}
+			className="group product-card flex flex-col gap-3"
 		>
-			<ProductImage
-				name={product.name}
-				category={product.category}
-				className="aspect-[4/5] w-full"
-			/>
-			<div className="px-1 pt-1 flex flex-col gap-1 grow">
-				<div className="flex items-start justify-between gap-3">
-					<h3 className="font-display text-base font-semibold leading-tight line-clamp-2">
-						{product.name}
-					</h3>
-					{!product.inStock && (
-						<span className="chip-brand text-[10px]" style={{ color: "var(--color-muted)" }}>
+			<div
+				className="relative overflow-hidden border"
+				style={{
+					borderRadius: "var(--radius)",
+					borderColor: "color-mix(in oklab, var(--color-border) 60%, transparent)",
+				}}
+			>
+				<ProductImage
+					name={product.name}
+					category=""
+					className="product-media aspect-[4/5] w-full"
+				/>
+				{!product.inStock && (
+					<div
+						className="absolute inset-0 grid place-items-center"
+						style={{ background: "color-mix(in oklab, var(--color-background) 62%, transparent)" }}
+					>
+						<span className="label-micro" style={{ color: "var(--color-foreground)" }}>
 							Sold out
 						</span>
-					)}
-				</div>
-				<p className="text-xs text-muted-brand line-clamp-2">
-					{product.description || product.category}
-				</p>
-				<div className="mt-auto pt-2 flex items-center justify-between">
-					<span className="font-semibold">{formatMoney(product.price)}</span>
+					</div>
+				)}
+				{lowStock && (
 					<span
-						className="text-xs underline-offset-4 group-hover:underline"
-						style={{ color: "var(--color-accent)" }}
+						className="absolute top-2.5 left-2.5 label-micro px-2 py-1"
+						style={{
+							fontSize: "0.56rem",
+							background: "color-mix(in oklab, var(--color-background) 88%, transparent)",
+							color: "var(--color-foreground)",
+							borderRadius: "var(--radius)",
+						}}
 					>
-						{isAuthenticated ? "View →" : "Sign up to view →"}
+						Only {product.branchStock} left
 					</span>
+				)}
+			</div>
+			<div className="flex flex-col gap-1">
+				<span className="label-micro" style={{ color: "var(--color-muted)", fontSize: "0.58rem" }}>
+					{product.category}
+				</span>
+				<h3 className="font-display text-base font-medium leading-snug line-clamp-2 group-hover:underline underline-offset-4 decoration-1">
+					{product.name}
+				</h3>
+				{colourCount > 1 && (
+					<span
+						className="label-micro"
+						style={{ color: "var(--color-muted)", fontSize: "0.56rem" }}
+					>
+						{colourCount} colours
+					</span>
+				)}
+				<div className="flex items-center justify-between gap-2 pt-0.5">
+					<span className="text-sm font-medium tracking-tight">
+						{priceLabel}
+					</span>
+					{!isAuthenticated && (
+						<span
+							className="label-micro"
+							style={{ color: "var(--color-muted)", fontSize: "0.56rem" }}
+						>
+							Sign up to view
+						</span>
+					)}
 				</div>
 			</div>
 		</Link>
