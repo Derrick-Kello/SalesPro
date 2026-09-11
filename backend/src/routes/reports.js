@@ -386,6 +386,7 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "MANAGER"), async (r
     const totalPaymentsReceived = paymentsAgg._sum.amountPaid ?? 0;
     const totalExpenses = expensesAgg._sum.amount ?? 0;
     const inventoryPurchases = purchasesAgg._sum.amount ?? 0;
+    const purchaseReturns = returnsAgg._sum.amount ?? 0;
     const costPrice = cogsRow[0]?.costPrice ?? 0;
     const costPriceExpenses = cogsRow[0]?.costPriceExpenses ?? 0;
     const totalCost = cogsRow[0]?.cogs ?? (costPrice + costPriceExpenses);
