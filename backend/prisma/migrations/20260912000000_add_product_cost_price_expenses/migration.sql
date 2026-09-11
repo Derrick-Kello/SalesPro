@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "products" ADD COLUMN IF NOT EXISTS "costPriceExpenses" DOUBLE PRECISION NOT NULL DEFAULT 0;

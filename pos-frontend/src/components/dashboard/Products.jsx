@@ -122,6 +122,7 @@ const EMPTY = {
   category: '',
   price: '',
   costPrice: '',
+  costPriceExpenses: '',
   barcode: '',
   description: '',
   tagChips: [],
@@ -188,6 +189,7 @@ export default function Products({ mode = 'all' }) {
       category: p.category,
       price: p.price,
       costPrice: p.costPrice != null ? p.costPrice : '',
+      costPriceExpenses: p.costPriceExpenses != null ? p.costPriceExpenses : '',
       barcode: p.barcode || '', description: p.description || '',
       tagChips: chips,
       tagDraft: '',
@@ -259,6 +261,7 @@ export default function Products({ mode = 'all' }) {
       category: form.category,
       price: form.price,
       costPrice: form.costPrice,
+      costPriceExpenses: form.costPriceExpenses !== '' && form.costPriceExpenses != null ? form.costPriceExpenses : 0,
       barcode: form.barcode?.trim() ? form.barcode.trim() : null,
       description: form.description || '',
     }
@@ -300,29 +303,38 @@ export default function Products({ mode = 'all' }) {
 
   // ── Export PDF ──
   function exportPDF() {
-    const doc = new jsPDF()
+    const doc = new jsPDF({ orientation: 'landscape' })
     doc.setFontSize(14)
     doc.text('Products List', 14, 16)
     autoTable(doc, {
       startY: 22,
-      head: [['#', 'Name', 'Category', 'Tags', 'Cost Price', 'Selling Price', 'Barcode', 'Stock']],
-      body: filtered.map(p => [
-        p.id, productDisplayName(p), p.category,
-        (p.tags || []).length === 0
-          ? '—'
-          : (p.tags || [])
-              .map((t) =>
-                t.quantity != null && Number.isFinite(Number(t.quantity))
-                  ? `${t.name} (${t.quantity})`
-                  : t.name
-              )
-              .join(', '),
-        fmt(p.costPrice ?? 0),
-        fmt(p.price),
-        p.barcode || '—',
-        p.inventory?.quantity ?? 0,
-      ]),
-      styles: { fontSize: 9 },
+      head: [['#', 'Name', 'Category', 'Tags', 'Cost Price (CP)', 'Expenses (CPE)', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Stock']],
+      body: filtered.map(p => {
+        const cp = p.costPrice ?? 0
+        const cpe = p.costPriceExpenses ?? 0
+        const totalCost = cp + cpe
+        const profit = (p.price ?? 0) - totalCost
+        return [
+          p.id, productDisplayName(p), p.category,
+          (p.tags || []).length === 0
+            ? '—'
+            : (p.tags || [])
+                .map((t) =>
+                  t.quantity != null && Number.isFinite(Number(t.quantity))
+                    ? `${t.name} (${t.quantity})`
+                    : t.name
+                )
+                .join(', '),
+          fmt(cp),
+          fmt(cpe),
+          fmt(totalCost),
+          fmt(p.price),
+          fmt(profit),
+          p.barcode || '—',
+          p.inventory?.quantity ?? 0,
+        ]
+      }),
+      styles: { fontSize: 8 },
       headStyles: { fillColor: [0, 102, 204] },
     })
     doc.save('products.pdf')
@@ -330,28 +342,37 @@ export default function Products({ mode = 'all' }) {
 
   // ── Export Excel ──
   function exportExcel() {
-    const rows = filtered.map(p => ({
-      ID: p.id,
-      Name: productDisplayName(p),
-      Category: p.category,
-      Tags:
-        (p.tags || []).length === 0
-          ? ''
-          : (p.tags || [])
-              .map((t) =>
-                t.quantity != null && Number.isFinite(Number(t.quantity))
-                  ? `${t.name}=${t.quantity}`
-                  : t.name
-              )
-              .join(', '),
-      CostPrice: p.costPrice ?? 0,
-      SellingPrice: p.price,
-      Barcode: p.barcode || '',
-      Stock: p.inventory?.quantity ?? 0,
-      LowStockAlert: p.inventory?.lowStockAlert ?? 10,
-      Supplier: p.inventory?.supplier || '',
-      Description: p.description || '',
-    }))
+    const rows = filtered.map(p => {
+      const cp = p.costPrice ?? 0
+      const cpe = p.costPriceExpenses ?? 0
+      const totalCost = cp + cpe
+      const profit = (p.price ?? 0) - totalCost
+      return {
+        ID: p.id,
+        Name: productDisplayName(p),
+        Category: p.category,
+        Tags:
+          (p.tags || []).length === 0
+            ? ''
+            : (p.tags || [])
+                .map((t) =>
+                  t.quantity != null && Number.isFinite(Number(t.quantity))
+                    ? `${t.name}=${t.quantity}`
+                    : t.name
+                )
+                .join(', '),
+        CostPrice: cp,
+        CostPriceExpenses: cpe,
+        TotalCost: totalCost,
+        SellingPrice: p.price,
+        Profit: profit,
+        Barcode: p.barcode || '',
+        Stock: p.inventory?.quantity ?? 0,
+        LowStockAlert: p.inventory?.lowStockAlert ?? 10,
+        Supplier: p.inventory?.supplier || '',
+        Description: p.description || '',
+      }
+    })
     const ws = XLSX.utils.json_to_sheet(rows)
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Products')
@@ -362,8 +383,8 @@ export default function Products({ mode = 'all' }) {
     downloadCsv(
       'product-import-template.csv',
       [
-        'name,category,cost_price,selling_price,barcode,stock,low_stock_alert,supplier,description,tags',
-        'T-Shirt Apparel,Apparel,120,180,,30,10,China,Optional notes,xl=10,lg=10,sm=10',
+        'name,category,cost_price,cost_price_expenses,selling_price,barcode,stock,low_stock_alert,supplier,description,tags',
+        'T-Shirt Apparel,Apparel,100,20,150,,30,10,China,Optional notes,xl=10,lg=10,sm=10',
       ].join('\n') + '\n'
     )
   }
@@ -390,6 +411,10 @@ export default function Products({ mode = 'all' }) {
             r.selling_price ?? r.sellingprice ?? r.price ?? r.sell_price ?? ''
           )
           const costPrice = parseFloat(r.cost_price ?? r.costprice ?? r.cost ?? '')
+          const costPriceExpenses = parseFloat(
+            r.cost_price_expenses ?? r.costpriceexpenses ?? r.cpe ?? r.cost_expenses ?? r.expenses ?? '0'
+          )
+          const validCpe = Number.isNaN(costPriceExpenses) ? 0 : Math.max(0, costPriceExpenses)
           if (!name || !category || Number.isNaN(price) || Number.isNaN(costPrice)) {
             skipped++
             continue
@@ -413,6 +438,7 @@ export default function Products({ mode = 'all' }) {
               category,
               price,
               costPrice,
+              costPriceExpenses: validCpe,
               barcode,
               description: r.description ?? r.desc ?? '',
               quantity: stockNum,
@@ -494,7 +520,7 @@ export default function Products({ mode = 'all' }) {
     }
   }
 
-  const tableCols = (canEdit ? 10 : 8)
+  const tableCols = (canEdit ? 13 : 11)
 
   return (
     <div>
@@ -571,7 +597,16 @@ export default function Products({ mode = 'all' }) {
                 />
               )}
               <th style={{ width: 44, textAlign: 'center' }}>#</th>
-              <th>Name</th><th>Category</th><th>Tags</th><th>Cost Price</th><th>Selling Price</th><th>Barcode</th><th>Stock</th>
+              <th>Name</th>
+              <th>Category</th>
+              <th>Tags</th>
+              <th style={{ textAlign: 'right' }}>Cost Price (CP)</th>
+              <th style={{ textAlign: 'right' }}>Expenses (CPE)</th>
+              <th style={{ textAlign: 'right' }}>Total Cost</th>
+              <th style={{ textAlign: 'right' }}>Selling Price (SP)</th>
+              <th style={{ textAlign: 'right' }}>Profit (P)</th>
+              <th>Barcode</th>
+              <th style={{ textAlign: 'center' }}>Stock</th>
               {canEdit && <th>Actions</th>}
             </tr>
           </thead>
@@ -580,43 +615,61 @@ export default function Products({ mode = 'all' }) {
             {!tableLoading && filtered.length === 0 && (
               <tr><td colSpan={tableCols} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>No products found</td></tr>
             )}
-            {!tableLoading && filtered.map((p, idx) => (
-              <tr key={p.id}>
-                {canEdit && (
-                  <TableSelectCell checked={selectedIds.includes(p.id)} onChange={(c) => toggle(p.id, c)} />
-                )}
-                <TableNumberCell index={idx} />
-                <td style={{ fontWeight: 600 }}>{productDisplayName(p)}</td>
-                <td><span className="badge badge-info">{p.category}</span></td>
-                <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 200 }}>
-                  {(p.tags || []).length === 0
-                    ? '—'
-                    : (p.tags || [])
-                        .map((t) =>
-                          t.quantity != null && Number.isFinite(Number(t.quantity))
-                            ? `${t.name} (${t.quantity})`
-                            : t.name
-                        )
-                        .join(', ')}
-                </td>
-                <td style={{ color: 'var(--text-muted)' }}>{fmt(p.costPrice ?? 0)}</td>
-                <td style={{ fontWeight: 700 }}>{fmt(p.price)}</td>
-                <td style={{ fontFamily: 'monospace', fontSize: 12, color: 'var(--text-muted)' }}>{p.barcode || '—'}</td>
-                <td>
-                  <span className={`badge ${(p.inventory?.quantity ?? 0) <= (p.inventory?.lowStockAlert ?? 10) ? 'badge-warning' : 'badge-success'}`}>
-                    {p.inventory?.quantity ?? 0}
-                  </span>
-                </td>
-                {canEdit && (
-                  <td>
-                    <div className="action-group">
-                      <button className="icon-btn primary" title="Edit" onClick={() => openEdit(p)}><Pencil size={13} strokeWidth={2} /></button>
-                      <button className="icon-btn danger" title="Delete" onClick={() => remove(p.id)}><Trash2 size={13} strokeWidth={2} /></button>
-                    </div>
+            {!tableLoading && filtered.map((p, idx) => {
+              const cp = p.costPrice ?? 0
+              const cpe = p.costPriceExpenses ?? 0
+              const totalCost = cp + cpe
+              const profit = (p.price ?? 0) - totalCost
+              return (
+                <tr key={p.id}>
+                  {canEdit && (
+                    <TableSelectCell checked={selectedIds.includes(p.id)} onChange={(c) => toggle(p.id, c)} />
+                  )}
+                  <TableNumberCell index={idx} />
+                  <td style={{ fontWeight: 600 }}>{productDisplayName(p)}</td>
+                  <td><span className="badge badge-info">{p.category}</span></td>
+                  <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 180 }}>
+                    {(p.tags || []).length === 0
+                      ? '—'
+                      : (p.tags || [])
+                          .map((t) =>
+                            t.quantity != null && Number.isFinite(Number(t.quantity))
+                              ? `${t.name} (${t.quantity})`
+                              : t.name
+                          )
+                          .join(', ')}
                   </td>
-                )}
-              </tr>
-            ))}
+                  <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(cp)}</td>
+                  <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(cpe)}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(totalCost)}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 700 }}>{fmt(p.price)}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    <span
+                      style={{
+                        fontWeight: 700,
+                        color: profit >= 0 ? 'var(--success)' : 'var(--danger)',
+                      }}
+                    >
+                      {fmt(profit)}
+                    </span>
+                  </td>
+                  <td style={{ fontFamily: 'monospace', fontSize: 12, color: 'var(--text-muted)' }}>{p.barcode || '—'}</td>
+                  <td style={{ textAlign: 'center' }}>
+                    <span className={`badge ${(p.inventory?.quantity ?? 0) <= (p.inventory?.lowStockAlert ?? 10) ? 'badge-warning' : 'badge-success'}`}>
+                      {p.inventory?.quantity ?? 0}
+                    </span>
+                  </td>
+                  {canEdit && (
+                    <td>
+                      <div className="action-group">
+                        <button className="icon-btn primary" title="Edit" onClick={() => openEdit(p)}><Pencil size={13} strokeWidth={2} /></button>
+                        <button className="icon-btn danger" title="Delete" onClick={() => remove(p.id)}><Trash2 size={13} strokeWidth={2} /></button>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -631,10 +684,58 @@ export default function Products({ mode = 'all' }) {
             <div className="form-group"><label>Name *</label><input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="Product name" autoFocus /></div>
             <div className="form-group"><label>Category *</label><input value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))} placeholder="e.g. Apparel" /></div>
           </div>
-          <div className="form-row">
-            <div className="form-group"><label>Cost Price *</label><input type="number" step="0.01" min="0" value={form.costPrice} onChange={e => setForm(f => ({ ...f, costPrice: e.target.value }))} placeholder="0.00" /></div>
-            <div className="form-group"><label>Selling Price *</label><input type="number" step="0.01" min="0" value={form.price} onChange={e => setForm(f => ({ ...f, price: e.target.value }))} placeholder="0.00" /></div>
+          <div className="form-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 12 }}>
+            <div className="form-group">
+              <label>Cost Price (CP) *</label>
+              <input type="number" step="0.01" min="0" value={form.costPrice} onChange={e => setForm(f => ({ ...f, costPrice: e.target.value }))} placeholder="0.00" />
+            </div>
+            <div className="form-group">
+              <label>Cost Price Expenses (CPE)</label>
+              <input type="number" step="0.01" min="0" value={form.costPriceExpenses} onChange={e => setForm(f => ({ ...f, costPriceExpenses: e.target.value }))} placeholder="0.00" />
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, display: 'block' }}>
+                Transportation, delivery, logistics, etc.
+              </span>
+            </div>
+            <div className="form-group">
+              <label>Selling Price (SP) *</label>
+              <input type="number" step="0.01" min="0" value={form.price} onChange={e => setForm(f => ({ ...f, price: e.target.value }))} placeholder="0.00" />
+            </div>
           </div>
+
+          {/* Cost & Profit Live Breakdown */}
+          {(() => {
+            const cp = parseFloat(form.costPrice) || 0
+            const cpe = parseFloat(form.costPriceExpenses) || 0
+            const sp = parseFloat(form.price) || 0
+            const totalCost = cp + cpe
+            const profit = sp - totalCost
+            return (
+              <div style={{
+                background: 'var(--surface2)',
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                padding: '10px 14px',
+                marginBottom: 16,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 12,
+                fontSize: 12.5,
+              }}>
+                <div><span style={{ color: 'var(--text-muted)' }}>Cost Price (CP): </span><strong>{fmt(cp)}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>+ Expenses (CPE): </span><strong>{fmt(cpe)}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>= Total Cost: </span><strong>{fmt(totalCost)}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Selling Price (SP): </span><strong>{fmt(sp)}</strong></div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Profit (P): </span>
+                  <strong style={{ color: profit >= 0 ? 'var(--success)' : 'var(--danger)', fontSize: 13.5 }}>
+                    {fmt(profit)}
+                  </strong>
+                </div>
+              </div>
+            )
+          })()}
           <div className="form-row">
             <div className="form-group">
               <label>Barcode (UPC-A)</label>

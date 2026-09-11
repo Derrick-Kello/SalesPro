@@ -195,6 +195,7 @@ model Product {
   category    String
   price       Float
   costPrice   Float     @default(0)
+  costPriceExpenses Float @default(0)
   barcode     String?  @unique
   description String?
   isActive    Boolean  @default(true)

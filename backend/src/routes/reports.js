@@ -68,7 +68,10 @@ function profitLossRevenueSalePredicates(startDate, endDate, branchId) {
 async function queryProfitLossCogs(startDate, endDate, branchId) {
   const { predicates, binds } = profitLossRevenueSalePredicates(startDate, endDate, branchId);
   const sql = `
-        SELECT COALESCE(SUM(si.quantity * p."costPrice"), 0)::float AS "cogs"
+        SELECT
+          COALESCE(SUM(si.quantity * (COALESCE(p."costPrice", 0) + COALESCE(p."costPriceExpenses", 0))), 0)::float AS "cogs",
+          COALESCE(SUM(si.quantity * COALESCE(p."costPrice", 0)), 0)::float AS "costPrice",
+          COALESCE(SUM(si.quantity * COALESCE(p."costPriceExpenses", 0)), 0)::float AS "costPriceExpenses"
         FROM sale_items si
         JOIN products p ON p.id = si."productId"
         JOIN sales s ON s.id = si."saleId"
@@ -383,9 +386,11 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "MANAGER"), async (r
     const totalPaymentsReceived = paymentsAgg._sum.amountPaid ?? 0;
     const totalExpenses = expensesAgg._sum.amount ?? 0;
     const inventoryPurchases = purchasesAgg._sum.amount ?? 0;
-    const purchaseReturns = returnsAgg._sum.amount ?? 0;
-    const cogs = cogsRow[0]?.cogs ?? 0;
-    const grossProfit = netRevenue - cogs;
+    const costPrice = cogsRow[0]?.costPrice ?? 0;
+    const costPriceExpenses = cogsRow[0]?.costPriceExpenses ?? 0;
+    const totalCost = cogsRow[0]?.cogs ?? (costPrice + costPriceExpenses);
+    const cogs = totalCost;
+    const grossProfit = netRevenue - totalCost;
     const netProfit = grossProfit - totalExpenses;
     const totalDiscountApplied = discountShippingTotals.discount;
     const totalShippingCharges = discountShippingTotals.shipping;
@@ -417,12 +422,17 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "MANAGER"), async (r
       salesMade,
       salesReturns,
       netRevenue,
+      sellingPrice: netRevenue,
+      costPrice,
+      costPriceExpenses,
+      totalCost,
       inventoryPurchases,
       purchaseReturns,
       totalExpenses,
       totalPaymentsReceived,
       costOfGoodsSold: cogs,
       grossProfit,
+      calculatedProfit: grossProfit,
       netProfit,
       totalDiscountApplied,
       totalShippingCharges,
@@ -525,13 +535,19 @@ router.get("/products", authenticate, authorize("ADMIN", "MANAGER"), async (req,
 
     const result = await prisma.$queryRawUnsafe(`
       SELECT si."productId" AS "productId", p.name, p.category,
+             COALESCE(p."costPrice", 0)::float AS "costPrice",
+             COALESCE(p."costPriceExpenses", 0)::float AS "costPriceExpenses",
+             (COALESCE(p."costPrice", 0) + COALESCE(p."costPriceExpenses", 0))::float AS "totalCost",
+             COALESCE(p.price, 0)::float AS "sellingPrice",
              SUM(si.quantity)::int AS "totalQuantity",
-             SUM(si.subtotal)::float AS "totalRevenue"
+             SUM(si.subtotal)::float AS "totalRevenue",
+             SUM(si.quantity * (COALESCE(p."costPrice", 0) + COALESCE(p."costPriceExpenses", 0)))::float AS "totalCostOfGoods",
+             (SUM(si.subtotal) - SUM(si.quantity * (COALESCE(p."costPrice", 0) + COALESCE(p."costPriceExpenses", 0))))::float AS "totalProfit"
       FROM sale_items si
       JOIN products p ON p.id = si."productId"
       JOIN sales s ON s.id = si."saleId"
       WHERE s.status = 'COMPLETED' AND s."createdAt" >= $1 AND s."createdAt" <= $2 ${branchFilter}
-      GROUP BY si."productId", p.name, p.category
+      GROUP BY si."productId", p.name, p.category, p."costPrice", p."costPriceExpenses", p.price
       ORDER BY "totalRevenue" DESC
     `, start, end);
     res.json(result);
@@ -645,7 +661,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "MANAGER"), async (req,
         SELECT bi."branchId" AS "branchId",
                COUNT(*) FILTER (WHERE bi.quantity > 0)::int AS "skuCount",
                COALESCE(SUM(bi.quantity), 0)::int AS "pieces",
-               COALESCE(SUM(bi.quantity * COALESCE(p."costPrice", 0)), 0)::double precision AS "costTotal",
+               COALESCE(SUM(bi.quantity * (COALESCE(p."costPrice", 0) + COALESCE(p."costPriceExpenses", 0))), 0)::double precision AS "costTotal",
                COALESCE(SUM(bi.quantity * COALESCE(p.price, 0)), 0)::double precision AS "retailTotal",
                COUNT(*) FILTER (WHERE bi.quantity <= bi."lowStockAlert")::int AS "lowLines"
         FROM branch_inventory bi
@@ -781,11 +797,15 @@ router.get("/branches", authenticate, authorize("ADMIN", "MANAGER"), async (req,
       productLinesDetailBranchId = branches[0].id;
       const rows = await prisma.branchInventory.findMany({
         where: { branchId: branches[0].id, quantity: { gt: 0 } },
-        include: { product: { select: { name: true, category: true, costPrice: true, price: true } } },
+        include: { product: { select: { name: true, category: true, costPrice: true, costPriceExpenses: true, price: true } } },
       });
       productLines = rows
         .map((bi) => {
-          const cost = bi.product?.costPrice ?? 0;
+          const cp = bi.product?.costPrice ?? 0;
+          const cpe = bi.product?.costPriceExpenses ?? 0;
+          const totalCost = cp + cpe;
+          const unitPrice = bi.product?.price ?? 0;
+          const unitProfit = unitPrice - totalCost;
           return {
             productId: bi.productId,
             name: bi.product?.name ?? "—",
@@ -794,9 +814,12 @@ router.get("/branches", authenticate, authorize("ADMIN", "MANAGER"), async (req,
             lowStockAlert: bi.lowStockAlert,
             isLowStock: bi.quantity <= bi.lowStockAlert,
             supplier: bi.supplier || null,
-            unitCostPrice: cost,
-            lineCostValue: bi.quantity * cost,
-            unitPrice: bi.product?.price ?? 0,
+            unitCostPrice: cp,
+            unitCostPriceExpenses: cpe,
+            unitTotalCost: totalCost,
+            unitProfit,
+            lineCostValue: bi.quantity * totalCost,
+            unitPrice,
           };
         })
         .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
@@ -905,7 +928,7 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "MANAGER"), async (req
         SELECT
           COUNT(*) FILTER (WHERE wi.quantity > 0)::int AS "skuCount",
           COALESCE(SUM(wi.quantity), 0)::bigint AS "pieces",
-          COALESCE(SUM(wi.quantity * COALESCE(p."costPrice", 0)), 0)::double precision AS "costTotal"
+          COALESCE(SUM(wi.quantity * (COALESCE(p."costPrice", 0) + COALESCE(p."costPriceExpenses", 0))), 0)::double precision AS "costTotal"
         FROM warehouse_inventory wi
         JOIN products p ON p.id = wi."productId"
         WHERE wi."warehouseId" = $1
@@ -950,19 +973,27 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "MANAGER"), async (req
       productLinesDetailWarehouseId = singleWarehouse.id;
       const wis = await prisma.warehouseInventory.findMany({
         where: { warehouseId: singleWarehouse.id, quantity: { gt: 0 } },
-        include: { product: { select: { id: true, name: true, category: true, costPrice: true } } },
+        include: { product: { select: { id: true, name: true, category: true, costPrice: true, costPriceExpenses: true, price: true } } },
         orderBy: { productId: "asc" },
       });
       productLines = wis
         .map((wi) => {
           const cp = wi.product?.costPrice ?? 0;
+          const cpe = wi.product?.costPriceExpenses ?? 0;
+          const totalCost = cp + cpe;
+          const unitPrice = wi.product?.price ?? 0;
+          const unitProfit = unitPrice - totalCost;
           return {
             productId: wi.productId,
             name: wi.product?.name ?? "—",
             category: wi.product?.category ?? "—",
             quantity: wi.quantity,
             unitCostPrice: cp,
-            lineCostValue: wi.quantity * cp,
+            unitCostPriceExpenses: cpe,
+            unitTotalCost: totalCost,
+            unitPrice,
+            unitProfit,
+            lineCostValue: wi.quantity * totalCost,
           };
         })
         .sort((a, b) => (a.name || "").localeCompare(b.name || ""));

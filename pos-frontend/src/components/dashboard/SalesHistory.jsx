@@ -350,12 +350,29 @@ export default function SalesHistory() {
             <div><span style={{ color: 'var(--text-muted)' }}>Payment: </span><strong>{detail.payment?.method?.replace('_', ' ') || '—'}</strong></div>
           </div>
           <table className="report-table" style={{ marginBottom: 20 }}>
-            <thead><tr><th>Product</th><th>Qty</th><th>Catalog price</th><th>Charged price</th><th>Line total</th></tr></thead>
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th>Qty</th>
+                <th>Catalog price</th>
+                <th>Charged price (SP)</th>
+                <th>Unit CP</th>
+                <th>Unit CPE</th>
+                <th>Unit Total Cost</th>
+                <th>Line total</th>
+                <th>Profit (P)</th>
+              </tr>
+            </thead>
             <tbody>
               {detail.saleItems.map(i => {
                 const catalog = catalogUnitPriceForLine(i)
                 const marked = saleLineHasMarkup(i)
                 const discounted = saleLineHasDiscount(i)
+                const cp = i.product?.costPrice ?? 0
+                const cpe = i.product?.costPriceExpenses ?? 0
+                const totalCost = cp + cpe
+                const lineCost = i.quantity * totalCost
+                const lineProfit = i.subtotal - lineCost
                 return (
                 <tr key={i.id}>
                   <td>{i.product.name}</td>
@@ -376,34 +393,53 @@ export default function SalesHistory() {
                       </span>
                     )}
                   </td>
+                  <td style={{ color: 'var(--text-muted)' }}>{fmt(cp)}</td>
+                  <td style={{ color: 'var(--text-muted)' }}>{fmt(cpe)}</td>
+                  <td style={{ fontWeight: 600 }}>{fmt(totalCost)}</td>
                   <td style={{ fontWeight: 600 }}>{fmt(i.subtotal)}</td>
+                  <td style={{ fontWeight: 700, color: lineProfit >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                    {fmt(lineProfit)}
+                  </td>
                 </tr>
               )})}
             </tbody>
           </table>
           <h4 style={{ fontSize: 14, marginBottom: 10, fontWeight: 700 }}>Pricing summary</h4>
-          <div className="table-container" style={{ marginBottom: 14 }}>
-            <table className="data-table">
-              <tbody>
-                <tr><td>Line items (before discount)</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(detail.totalAmount)}</td></tr>
-                {detail.discount > 0 && (
-                  <tr><td style={{ color: 'var(--danger)' }}>Discount (−)</td><td style={{ textAlign: 'right', color: 'var(--danger)', fontWeight: 600 }}>−{fmt(detail.discount)}</td></tr>
-                )}
-                {detail.tax > 0 && <tr><td>Tax</td><td style={{ textAlign: 'right' }}>{fmt(detail.tax)}</td></tr>}
-                {detail.shipping > 0 && <tr><td>Shipping</td><td style={{ textAlign: 'right' }}>{fmt(detail.shipping)}</td></tr>}
-                <tr style={{ background: 'var(--surface2)', fontWeight: 800 }}>
-                  <td>Invoice total (owed)</td><td style={{ textAlign: 'right' }}>{fmt(detail.grandTotal)}</td></tr>
-                <tr style={{ background: 'var(--surface2)', color: 'var(--success)' }}>
-                  <td>Paid toward invoice</td><td style={{ textAlign: 'right', fontWeight: 700 }}>{fmt(detail.paidToDate ?? detail.payment?.amountPaid ?? 0)}</td></tr>
-                <tr style={{ background: detail.balanceDue > 0.02 ? 'var(--warning-light)' : undefined }}>
-                  <td style={{ fontWeight: 700 }}>Remaining balance</td>
-                  <td style={{ textAlign: 'right', fontWeight: 800 }}>
-                    {(detail.balanceDue ?? 0) > 0.02 ? fmt(detail.balanceDue) : '—'}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          {(() => {
+            const saleCost = (detail.saleItems || []).reduce((acc, i) => {
+              const cp = i.product?.costPrice ?? 0
+              const cpe = i.product?.costPriceExpenses ?? 0
+              return acc + (i.quantity * (cp + cpe))
+            }, 0)
+            const saleGrossProfit = (detail.grandTotal - (detail.shipping || 0)) - saleCost
+            return (
+              <div className="table-container" style={{ marginBottom: 14 }}>
+                <table className="data-table">
+                  <tbody>
+                    <tr><td>Line items (before discount)</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(detail.totalAmount)}</td></tr>
+                    {detail.discount > 0 && (
+                      <tr><td style={{ color: 'var(--danger)' }}>Discount (−)</td><td style={{ textAlign: 'right', color: 'var(--danger)', fontWeight: 600 }}>−{fmt(detail.discount)}</td></tr>
+                    )}
+                    {detail.tax > 0 && <tr><td>Tax</td><td style={{ textAlign: 'right' }}>{fmt(detail.tax)}</td></tr>}
+                    {detail.shipping > 0 && <tr><td>Shipping</td><td style={{ textAlign: 'right' }}>{fmt(detail.shipping)}</td></tr>}
+                    <tr style={{ background: 'var(--surface2)', fontWeight: 800 }}>
+                      <td>Invoice total (owed)</td><td style={{ textAlign: 'right' }}>{fmt(detail.grandTotal)}</td></tr>
+                    <tr style={{ background: 'var(--surface2)', color: 'var(--success)' }}>
+                      <td>Paid toward invoice</td><td style={{ textAlign: 'right', fontWeight: 700 }}>{fmt(detail.paidToDate ?? detail.payment?.amountPaid ?? 0)}</td></tr>
+                    <tr style={{ background: detail.balanceDue > 0.02 ? 'var(--warning-light)' : undefined }}>
+                      <td style={{ fontWeight: 700 }}>Remaining balance</td>
+                      <td style={{ textAlign: 'right', fontWeight: 800 }}>
+                        {(detail.balanceDue ?? 0) > 0.02 ? fmt(detail.balanceDue) : '—'}
+                      </td>
+                    </tr>
+                    <tr><td>Total cost of items (CP + CPE)</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(saleCost)}</td></tr>
+                    <tr style={{ fontWeight: 700, color: saleGrossProfit >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                      <td>Calculated profit (Net Revenue − Total Cost)</td><td style={{ textAlign: 'right' }}>{fmt(saleGrossProfit)}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            )
+          })()}
           {detail.payment?.change > 0 && (
             <p style={{ textAlign: 'right', marginTop: -6, marginBottom: 12, fontSize: 13, color: 'var(--text-muted)' }}>
               Change given at checkout: <strong>{fmt(detail.payment.change)}</strong>

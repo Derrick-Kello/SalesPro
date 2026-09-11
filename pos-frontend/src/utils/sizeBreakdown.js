@@ -115,6 +115,8 @@ export function groupProductsBySize(entries) {
         cells: new Map(),
         totalQuantity: 0,
         totalValue: 0,
+        totalCostOfGoods: 0,
+        totalProfit: 0,
         skuLines: 0,
       }
       groups.set(key, group)
@@ -122,13 +124,44 @@ export function groupProductsBySize(entries) {
     if (!group.category && entry?.category) group.category = entry.category
 
     const cellKey = size ?? ''
-    const cell = group.cells.get(cellKey) || { size, label: sizeLabel(size), quantity: 0, value: 0 }
-    cell.quantity += num(entry?.quantity)
-    cell.value += num(entry?.value)
+    const cell = group.cells.get(cellKey) || {
+      size,
+      label: sizeLabel(size),
+      quantity: 0,
+      value: 0,
+      costPrice: num(entry?.costPrice),
+      costPriceExpenses: num(entry?.costPriceExpenses),
+      totalCost: num(entry?.totalCost) || (num(entry?.costPrice) + num(entry?.costPriceExpenses)),
+      sellingPrice: num(entry?.sellingPrice) || (num(entry?.quantity) ? num(entry?.value) / num(entry?.quantity) : 0),
+      totalCostOfGoods: 0,
+      totalProfit: 0,
+    }
+    const q = num(entry?.quantity)
+    const val = num(entry?.value)
+    const lineCost = entry?.totalCostOfGoods != null
+      ? num(entry.totalCostOfGoods)
+      : q * (num(entry?.costPrice) + num(entry?.costPriceExpenses))
+    const lineProfit = entry?.totalProfit != null
+      ? num(entry.totalProfit)
+      : val - lineCost
+
+    cell.quantity += q
+    cell.value += val
+    cell.totalCostOfGoods += lineCost
+    cell.totalProfit += lineProfit
+    if (entry?.costPrice != null) cell.costPrice = num(entry.costPrice)
+    if (entry?.costPriceExpenses != null) cell.costPriceExpenses = num(entry.costPriceExpenses)
+    if (cell.costPrice != null || cell.costPriceExpenses != null) {
+      cell.totalCost = num(cell.costPrice) + num(cell.costPriceExpenses)
+    }
+    if (entry?.sellingPrice != null) cell.sellingPrice = num(entry.sellingPrice)
+
     group.cells.set(cellKey, cell)
 
-    group.totalQuantity += num(entry?.quantity)
-    group.totalValue += num(entry?.value)
+    group.totalQuantity += q
+    group.totalValue += val
+    group.totalCostOfGoods += lineCost
+    group.totalProfit += lineProfit
     group.skuLines += 1
   }
 

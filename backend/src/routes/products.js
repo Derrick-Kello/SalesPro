@@ -160,6 +160,7 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
     category,
     price,
     costPrice,
+    costPriceExpenses,
     barcode,
     description,
     quantity,
@@ -178,11 +179,19 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
 
   const priceNum = parseFloat(price);
   const costNum = parseFloat(costPrice);
+  const cpeNum =
+    costPriceExpenses !== undefined && costPriceExpenses !== "" && costPriceExpenses !== null
+      ? parseFloat(costPriceExpenses)
+      : 0;
+
   if (!Number.isFinite(priceNum) || priceNum < 0) {
     return res.status(400).json({ error: "Invalid selling price" });
   }
   if (!Number.isFinite(costNum) || costNum < 0) {
     return res.status(400).json({ error: "Invalid cost price" });
+  }
+  if (!Number.isFinite(cpeNum) || cpeNum < 0) {
+    return res.status(400).json({ error: "Invalid cost price expenses" });
   }
 
   const qtyParsed = parseInt(String(quantity ?? "0"), 10);
@@ -203,6 +212,7 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
           category: catTrim,
           price: priceNum,
           costPrice: costNum,
+          costPriceExpenses: cpeNum,
           barcode: barcodeClean,
           description: description != null ? String(description) : "",
           inventory: {
@@ -249,7 +259,7 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
 
 // Update product details
 router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.edit"), async (req, res) => {
-  const { name, category, price, costPrice, barcode, description, branchIds, tags } = req.body;
+  const { name, category, price, costPrice, costPriceExpenses, barcode, description, branchIds, tags } = req.body;
   const id = parseInt(req.params.id, 10);
 
   const nameTrim = name != null ? String(name).trim() : "";
@@ -271,11 +281,19 @@ router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.edit
 
   const priceNum = parseFloat(price);
   const costNum = parseFloat(costPrice);
+  const cpeNum =
+    costPriceExpenses !== undefined && costPriceExpenses !== "" && costPriceExpenses !== null
+      ? parseFloat(costPriceExpenses)
+      : 0;
+
   if (!Number.isFinite(priceNum) || priceNum < 0) {
     return res.status(400).json({ error: "Invalid selling price" });
   }
   if (!Number.isFinite(costNum) || costNum < 0) {
     return res.status(400).json({ error: "Invalid cost price" });
+  }
+  if (!Number.isFinite(cpeNum) || cpeNum < 0) {
+    return res.status(400).json({ error: "Invalid cost price expenses" });
   }
 
   const barcodeClean = sanitizeBarcode(barcode);
@@ -288,6 +306,7 @@ router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.edit
         category: catTrim,
         price: priceNum,
         costPrice: costNum,
+        costPriceExpenses: cpeNum,
         barcode: barcodeClean,
         description: description != null ? String(description) : "",
       };

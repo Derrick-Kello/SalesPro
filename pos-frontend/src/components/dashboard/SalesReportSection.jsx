@@ -31,6 +31,12 @@ export default function SalesReportSection({ data, fmt }) {
           category: p.category,
           quantity: p.totalQuantity,
           value: p.totalRevenue,
+          costPrice: p.costPrice,
+          costPriceExpenses: p.costPriceExpenses,
+          totalCost: p.totalCost,
+          sellingPrice: p.sellingPrice,
+          totalCostOfGoods: p.totalCostOfGoods,
+          totalProfit: p.totalProfit,
         })),
       ),
     [rows],
@@ -39,7 +45,9 @@ export default function SalesReportSection({ data, fmt }) {
   const filtered = filterSizeGroups(groups, search)
 
   const totalQuantity = filtered.reduce((acc, g) => acc + g.totalQuantity, 0)
+  const totalCost = filtered.reduce((acc, g) => acc + (g.totalCostOfGoods || 0), 0)
   const totalValue = filtered.reduce((acc, g) => acc + g.totalValue, 0)
+  const totalProfit = filtered.reduce((acc, g) => acc + (g.totalProfit || 0), 0)
   const sizeLines = filtered.reduce((acc, g) => acc + g.cells.length, 0)
 
   if (!rows.length) return <ReportEmpty>No sales in this period.</ReportEmpty>
@@ -60,7 +68,9 @@ export default function SalesReportSection({ data, fmt }) {
           { label: 'Products sold', value: filtered.length },
           { label: 'Size lines', value: sizeLines },
           { label: 'Pieces sold', value: totalQuantity },
-          { label: 'Revenue', value: fmt(totalValue), tone: 'success' },
+          { label: 'Total Cost (CP + CPE)', value: fmt(totalCost) },
+          { label: 'Revenue (SP)', value: fmt(totalValue) },
+          { label: 'Calculated Profit (P)', value: fmt(totalProfit), tone: totalProfit >= 0 ? 'success' : 'danger' },
         ]}
       />
 
@@ -89,8 +99,14 @@ export default function SalesReportSection({ data, fmt }) {
                 <th>Product</th>
                 <th>Size</th>
                 <th>Category</th>
+                <th style={{ textAlign: 'right' }}>Unit CP</th>
+                <th style={{ textAlign: 'right' }}>Unit CPE</th>
+                <th style={{ textAlign: 'right' }}>Unit Total Cost</th>
+                <th style={{ textAlign: 'right' }}>Selling Price</th>
                 <th style={{ textAlign: 'right' }}>Qty sold</th>
+                <th style={{ textAlign: 'right' }}>Total Cost</th>
                 <th style={{ textAlign: 'right' }}>Revenue</th>
+                <th style={{ textAlign: 'right' }}>Profit (P)</th>
               </tr>
             </thead>
             <tbody>
@@ -100,17 +116,29 @@ export default function SalesReportSection({ data, fmt }) {
                     <td style={{ fontWeight: 600 }}>{g.product}</td>
                     <td>{c.label}</td>
                     <td><span className="badge badge-info">{g.category ?? '—'}</span></td>
+                    <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(c.costPrice ?? 0)}</td>
+                    <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(c.costPriceExpenses ?? 0)}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(c.totalCost ?? ((c.costPrice ?? 0) + (c.costPriceExpenses ?? 0)))}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(c.sellingPrice ?? (c.quantity ? c.value / c.quantity : 0))}</td>
                     <td style={{ textAlign: 'right' }}>{c.quantity}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(c.totalCostOfGoods ?? (c.quantity * (c.totalCost ?? 0)))}</td>
                     <td style={{ textAlign: 'right', fontWeight: 700 }}>{fmt(c.value)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700, color: (c.totalProfit ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                      {fmt(c.totalProfit ?? (c.value - (c.totalCostOfGoods ?? 0)))}
+                    </td>
                   </tr>
                 )),
               )}
             </tbody>
             <tfoot>
               <tr style={TOTAL_ROW_STYLE}>
-                <td colSpan={3}>Total</td>
+                <td colSpan={7}>Total</td>
                 <td style={{ textAlign: 'right' }}>{totalQuantity}</td>
+                <td style={{ textAlign: 'right' }}>{fmt(totalCost)}</td>
                 <td style={{ textAlign: 'right' }}>{fmt(totalValue)}</td>
+                <td style={{ textAlign: 'right', fontWeight: 700, color: totalProfit >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                  {fmt(totalProfit)}
+                </td>
               </tr>
             </tfoot>
           </table>

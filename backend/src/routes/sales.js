@@ -52,7 +52,7 @@ function fetchCompleteSale(id) {
     include: {
       saleItems: {
         include: {
-          product: { select: { id: true, name: true, price: true, category: true, barcode: true } },
+          product: { select: { id: true, name: true, price: true, costPrice: true, costPriceExpenses: true, category: true, barcode: true } },
           tag: { select: { id: true, name: true, group: true } },
         },
       },
@@ -125,7 +125,7 @@ router.get("/", async (req, res) => {
         customer: { select: { name: true, phone: true } },
         branch: { select: { name: true } },
         payment: true,
-        saleItems: { include: { product: { select: { id: true, name: true, price: true } } } },
+        saleItems: { include: { product: { select: { id: true, name: true, price: true, costPrice: true, costPriceExpenses: true } } } },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -146,7 +146,7 @@ router.get("/:id", async (req, res) => {
         customer: { select: { name: true, phone: true, email: true } },
         branch: { select: { name: true } },
         payment: true,
-        saleItems: { include: { product: { select: { id: true, name: true, price: true, category: true, barcode: true } } } },
+        saleItems: { include: { product: { select: { id: true, name: true, price: true, costPrice: true, costPriceExpenses: true, category: true, barcode: true } } } },
       },
     });
     if (!sale) return res.status(404).json({ error: "Sale not found" });

@@ -285,7 +285,11 @@ export default function BranchesReportSection({ data, fmt, title }) {
                   <th>Category</th>
                   <th style={{ textAlign: 'right' }}>Qty</th>
                   <th style={{ textAlign: 'right' }}>Alert level</th>
-                  <th style={{ textAlign: 'right' }}>Unit cost</th>
+                  <th style={{ textAlign: 'right' }}>Unit CP</th>
+                  <th style={{ textAlign: 'right' }}>Unit CPE</th>
+                  <th style={{ textAlign: 'right' }}>Unit Total Cost</th>
+                  <th style={{ textAlign: 'right' }}>Unit SP</th>
+                  <th style={{ textAlign: 'right' }}>Unit Profit</th>
                   <th style={{ textAlign: 'right' }}>Line value</th>
                   <th>Supplier</th>
                   <th>Status</th>
@@ -294,7 +298,7 @@ export default function BranchesReportSection({ data, fmt, title }) {
               <tbody>
                 {filteredLines.length === 0 && (
                   <tr>
-                    <td colSpan={9} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px 0' }}>
+                    <td colSpan={13} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px 0' }}>
                       No products match this search.
                     </td>
                   </tr>
@@ -306,7 +310,13 @@ export default function BranchesReportSection({ data, fmt, title }) {
                     <td><span className="badge badge-info">{p.category ?? '—'}</span></td>
                     <td style={{ textAlign: 'right' }}>{num(p.quantity)}</td>
                     <td style={{ textAlign: 'right' }}>{num(p.lowStockAlert)}</td>
-                    <td style={{ textAlign: 'right' }}>{fmt(p.unitCostPrice)}</td>
+                    <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(p.unitCostPrice)}</td>
+                    <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(p.unitCostPriceExpenses ?? 0)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(p.unitTotalCost ?? (p.unitCostPrice + (p.unitCostPriceExpenses || 0)))}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(p.unitPrice ?? 0)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700, color: (p.unitProfit ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                      {fmt(p.unitProfit ?? ((p.unitPrice ?? 0) - (p.unitTotalCost ?? p.unitCostPrice)))}
+                    </td>
                     <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(p.lineCostValue)}</td>
                     <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{p.supplier || '—'}</td>
                     <td>
@@ -322,7 +332,7 @@ export default function BranchesReportSection({ data, fmt, title }) {
                   <tr style={TOTAL_ROW_STYLE}>
                     <td colSpan={3}>Total</td>
                     <td style={{ textAlign: 'right' }}>{lineTotals.qty}</td>
-                    <td colSpan={2} />
+                    <td colSpan={6} />
                     <td style={{ textAlign: 'right' }}>{fmt(lineTotals.value)}</td>
                     <td colSpan={2} />
                   </tr>

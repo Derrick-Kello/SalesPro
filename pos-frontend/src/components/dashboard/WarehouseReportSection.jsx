@@ -315,14 +315,18 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
                     <th>Product</th>
                     <th>Category</th>
                     <th style={{ textAlign: 'right' }}>Qty</th>
-                    <th style={{ textAlign: 'right' }}>Unit cost</th>
+                    <th style={{ textAlign: 'right' }}>Unit CP</th>
+                    <th style={{ textAlign: 'right' }}>Unit CPE</th>
+                    <th style={{ textAlign: 'right' }}>Unit Total Cost</th>
+                    <th style={{ textAlign: 'right' }}>Unit SP</th>
+                    <th style={{ textAlign: 'right' }}>Unit Profit</th>
                     <th style={{ textAlign: 'right' }}>Line value</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredLines.length === 0 && (
                     <tr>
-                      <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px 0' }}>
+                      <td colSpan={10} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px 0' }}>
                         No products match search.
                       </td>
                     </tr>
@@ -333,7 +337,13 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
                       <td style={{ fontWeight: 600 }}>{p.name}</td>
                       <td><span className="badge badge-info">{p.category ?? '—'}</span></td>
                       <td style={{ textAlign: 'right' }}>{p.quantity}</td>
-                      <td style={{ textAlign: 'right' }}>{fmt(p.unitCostPrice ?? 0)}</td>
+                      <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(p.unitCostPrice ?? 0)}</td>
+                      <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(p.unitCostPriceExpenses ?? 0)}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(p.unitTotalCost ?? ((p.unitCostPrice ?? 0) + (p.unitCostPriceExpenses ?? 0)))}</td>
+                      <td style={{ textAlign: 'right' }}>{fmt(p.unitPrice ?? 0)}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700, color: (p.unitProfit ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                        {fmt(p.unitProfit ?? ((p.unitPrice ?? 0) - (p.unitTotalCost ?? p.unitCostPrice ?? 0)))}
+                      </td>
                       <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(p.lineCostValue ?? 0)}</td>
                     </tr>
                   ))}
@@ -343,7 +353,7 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
                     <tr style={TOTAL_ROW_STYLE}>
                       <td colSpan={3}>Total</td>
                       <td style={{ textAlign: 'right' }}>{lineTotals.qty}</td>
-                      <td />
+                      <td colSpan={5} />
                       <td style={{ textAlign: 'right' }}>{fmt(lineTotals.value)}</td>
                     </tr>
                   </tfoot>

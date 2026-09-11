@@ -89,11 +89,13 @@ export default function ProfitLossReportSection({ data, fmt }) {
 
       <ReportStats
         items={[
-          { label: 'Net revenue', value: fmt(data.netRevenue) },
-          { label: 'Cost of goods sold', value: fmt(data.costOfGoodsSold) },
-          { label: 'Gross profit', value: fmt(data.grossProfit), tone: 'success' },
+          { label: 'Selling Price / Net Revenue (SP)', value: fmt(data.sellingPrice ?? data.netRevenue) },
+          { label: 'Cost Price (CP)', value: fmt(data.costPrice) },
+          { label: 'Cost Price Expenses (CPE)', value: fmt(data.costPriceExpenses) },
+          { label: 'Total Cost (CP + CPE)', value: fmt(data.totalCost ?? data.costOfGoodsSold) },
+          { label: 'Calculated Profit (SP − Total Cost)', value: fmt(data.calculatedProfit ?? data.grossProfit), tone: 'success' },
           {
-            label: 'Net profit',
+            label: 'Net Profit',
             value: fmt(data.netProfit),
             color: num(data.netProfit) >= 0 ? 'var(--success)' : 'var(--danger)',
           },

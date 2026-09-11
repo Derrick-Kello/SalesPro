@@ -94,6 +94,19 @@ async function fixupDatabase() {
     ).catch(() => {});
 
     await prisma.$executeRawUnsafe(
+      `ALTER TABLE products ADD COLUMN IF NOT EXISTS "costPriceExpenses" DOUBLE PRECISION NOT NULL DEFAULT 0`
+    ).catch(() => {});
+    await prisma.$executeRawUnsafe(
+      `UPDATE products SET "costPriceExpenses" = 0 WHERE "costPriceExpenses" IS NULL`
+    ).catch(() => {});
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE products ALTER COLUMN "costPriceExpenses" SET NOT NULL`
+    ).catch(() => {});
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE products ALTER COLUMN "costPriceExpenses" SET DEFAULT 0`
+    ).catch(() => {});
+
+    await prisma.$executeRawUnsafe(
       `ALTER TABLE sales ADD COLUMN IF NOT EXISTS "shipping" DOUBLE PRECISION NOT NULL DEFAULT 0`
     ).catch(() => {});
 
