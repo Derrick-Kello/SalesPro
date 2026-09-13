@@ -366,8 +366,8 @@ export default function Products({ mode = 'parents' }) {
       startY: 22,
       head: [
         isParents
-          ? ['#', 'Name', 'Category', 'Variants', 'Cost Price (CP)', 'Expenses (CPE)', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Total Stock']
-          : ['#', 'Name', 'Type', 'Category', 'Variant', 'Cost Price (CP)', 'Expenses (CPE)', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Stock']
+          ? ['#', 'Name', 'Category', 'Variants', 'Cost Price (CP)', 'Overhead Cost', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Total Stock']
+          : ['#', 'Name', 'Type', 'Category', 'Variant', 'Cost Price (CP)', 'Overhead Cost', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Stock']
       ],
       body: filtered.map((p) => {
         const cp = p.costPrice ?? 0
@@ -430,6 +430,7 @@ export default function Products({ mode = 'parents' }) {
           Category: p.category,
           VariantsCount: variantCount,
           CostPrice: cp,
+          OverheadCost: cpe,
           CostPriceExpenses: cpe,
           TotalCost: totalCost,
           SellingPrice: p.price,
@@ -450,6 +451,7 @@ export default function Products({ mode = 'parents' }) {
         VariantLabel: !isParent ? (parseVariantProductName(p.name).variantLabel || p.variant || '') : '',
         Tags: (p.tags || []).map((t) => t.name).join(', '),
         CostPrice: cp,
+        OverheadCost: cpe,
         CostPriceExpenses: cpe,
         TotalCost: totalCost,
         SellingPrice: p.price,
@@ -471,7 +473,7 @@ export default function Products({ mode = 'parents' }) {
     downloadCsv(
       'product-import-template.csv',
       [
-        'name,category,cost_price,cost_price_expenses,selling_price,barcode,stock,low_stock_alert,supplier,description,tags',
+        'name,category,cost_price,overhead_cost,selling_price,barcode,stock,low_stock_alert,supplier,description,tags',
         'T-Shirt Apparel,Apparel,100,20,150,,30,10,China,Optional notes,xl=10,lg=10,sm=10',
       ].join('\n') + '\n'
     )
@@ -500,7 +502,7 @@ export default function Products({ mode = 'parents' }) {
           )
           const costPrice = parseFloat(r.cost_price ?? r.costprice ?? r.cost ?? '')
           const costPriceExpenses = parseFloat(
-            r.cost_price_expenses ?? r.costpriceexpenses ?? r.cpe ?? r.cost_expenses ?? r.expenses ?? '0'
+            r.overhead_cost ?? r.overhead ?? r.overheadcost ?? r.cost_price_expenses ?? r.costpriceexpenses ?? r.cpe ?? r.cost_expenses ?? r.expenses ?? '0'
           )
           const validCpe = Number.isNaN(costPriceExpenses) ? 0 : Math.max(0, costPriceExpenses)
           if (!name || !category || Number.isNaN(price) || Number.isNaN(costPrice)) {
@@ -719,7 +721,7 @@ export default function Products({ mode = 'parents' }) {
               <th style={{ whiteSpace: 'nowrap' }}>Category</th>
               <th style={{ whiteSpace: 'nowrap' }}>{isParentsTab ? 'Variants' : 'Variant'}</th>
               <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Cost Price (CP)</th>
-              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Expenses (CPE)</th>
+              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Overhead Cost</th>
               <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Total Cost</th>
               <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Selling Price (SP)</th>
               <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Profit (P)</th>
@@ -888,10 +890,10 @@ export default function Products({ mode = 'parents' }) {
               <input type="number" step="0.01" min="0" value={form.costPrice} onChange={e => setForm(f => ({ ...f, costPrice: e.target.value }))} placeholder="0.00" />
             </div>
             <div className="form-group">
-              <label>Cost Price Expenses (CPE)</label>
+              <label>Overhead Cost</label>
               <input type="number" step="0.01" min="0" value={form.costPriceExpenses} onChange={e => setForm(f => ({ ...f, costPriceExpenses: e.target.value }))} placeholder="0.00" />
               <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, display: 'block' }}>
-                Transportation, delivery, logistics, etc.
+                Transportation, delivery, logistics, shipping, etc.
               </span>
             </div>
             <div className="form-group">
@@ -922,7 +924,7 @@ export default function Products({ mode = 'parents' }) {
                 fontSize: 12.5,
               }}>
                 <div><span style={{ color: 'var(--text-muted)' }}>Cost Price (CP): </span><strong>{fmt(cp)}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)' }}>+ Expenses (CPE): </span><strong>{fmt(cpe)}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>+ Overhead Cost: </span><strong>{fmt(cpe)}</strong></div>
                 <div><span style={{ color: 'var(--text-muted)' }}>= Total Cost: </span><strong>{fmt(totalCost)}</strong></div>
                 <div><span style={{ color: 'var(--text-muted)' }}>Selling Price (SP): </span><strong>{fmt(sp)}</strong></div>
                 <div>

@@ -68,7 +68,7 @@ export default function SalesReportSection({ data, fmt }) {
           { label: 'Products sold', value: filtered.length },
           { label: 'Size lines', value: sizeLines },
           { label: 'Pieces sold', value: totalQuantity },
-          { label: 'Total Cost (CP + CPE)', value: fmt(totalCost) },
+          { label: 'Total Cost (CP + Overhead)', value: fmt(totalCost) },
           { label: 'Revenue (SP)', value: fmt(totalValue) },
           { label: 'Calculated Profit (P)', value: fmt(totalProfit), tone: totalProfit >= 0 ? 'success' : 'danger' },
         ]}
@@ -100,7 +100,7 @@ export default function SalesReportSection({ data, fmt }) {
                 <th>Size</th>
                 <th>Category</th>
                 <th style={{ textAlign: 'right' }}>Unit CP</th>
-                <th style={{ textAlign: 'right' }}>Unit CPE</th>
+                <th style={{ textAlign: 'right' }}>Unit Overhead</th>
                 <th style={{ textAlign: 'right' }}>Unit Total Cost</th>
                 <th style={{ textAlign: 'right' }}>Selling Price</th>
                 <th style={{ textAlign: 'right' }}>Qty sold</th>

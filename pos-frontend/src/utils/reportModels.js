@@ -71,8 +71,8 @@ export function profitLossFigures(data = {}, money = (n) => n) {
     { label: 'Sales returns', value: money(data.salesReturns) },
     { label: 'Net revenue / Selling Price (SP)', value: money(data.sellingPrice ?? data.netRevenue) },
     { label: 'Cost Price (CP)', value: money(data.costPrice) },
-    { label: 'Cost Price Expenses (CPE)', value: money(data.costPriceExpenses) },
-    { label: 'Total Cost (CP + CPE)', value: money(data.totalCost ?? data.costOfGoodsSold) },
+    { label: 'Overhead Cost', value: money(data.costPriceExpenses) },
+    { label: 'Total Cost (CP + Overhead)', value: money(data.totalCost ?? data.costOfGoodsSold) },
     { label: 'Total discounts (on sales)', value: money(data.totalDiscountApplied) },
     { label: 'Total shipping (charged)', value: money(data.totalShippingCharges) },
     { label: 'Outstanding (partial invoices)', value: money(data.outstandingReceivables) },
@@ -139,7 +139,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         { label: 'Products sold', value: groups.length },
         { label: 'Size lines', value: sum(groups, (g) => g.cells.length) },
         { label: 'Pieces sold', value: totalQty },
-        { label: 'Total Cost (CP + CPE)', value: money(totalCostOfGoods) },
+        { label: 'Total Cost (CP + Overhead)', value: money(totalCostOfGoods) },
         { label: 'Revenue (SP)', value: money(totalRevenue) },
         { label: 'Calculated Profit (P)', value: money(totalProfit) },
       ],
@@ -166,7 +166,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
       model.sections.push({
         kind: 'table',
         title: 'Size lines (detail)',
-        columns: ['#', 'Product', 'Size', 'Category', 'Unit CP', 'Unit CPE', 'Unit Total Cost', 'Unit SP', 'Qty sold', 'Total Cost', 'Revenue', 'Profit (P)'],
+        columns: ['#', 'Product', 'Size', 'Category', 'Unit CP', 'Unit Overhead', 'Unit Total Cost', 'Unit SP', 'Qty sold', 'Total Cost', 'Revenue', 'Profit (P)'],
         align: ['right', 'left', 'left', 'left', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right'],
         rows: detail.map((r, i) => [i + 1, ...r]),
         footer: detail.length ? ['', 'Total', '', '', '', '', '', '', totalQty, money(totalCostOfGoods), money(totalRevenue), money(totalProfit)] : null,
@@ -450,7 +450,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         model.sections.push({
           kind: 'table',
           title: 'Product detail (single branch)',
-          columns: ['#', 'Product', 'Category', 'Qty', 'Alert level', 'Unit CP', 'Unit CPE', 'Unit Total Cost', 'Unit SP', 'Unit Profit', 'Line value', 'Supplier', 'Status'],
+          columns: ['#', 'Product', 'Category', 'Qty', 'Alert level', 'Unit CP', 'Unit Overhead', 'Unit Total Cost', 'Unit SP', 'Unit Profit', 'Line value', 'Supplier', 'Status'],
           align: ['right', 'left', 'left', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'left', 'left'],
           rows: lines.map((p, i) => [
             i + 1,
@@ -588,7 +588,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         model.sections.push({
           kind: 'table',
           title: 'Product detail (single warehouse)',
-          columns: ['#', 'Product', 'Category', 'Qty', 'Unit CP', 'Unit CPE', 'Unit Total Cost', 'Unit SP', 'Unit Profit', 'Line value'],
+          columns: ['#', 'Product', 'Category', 'Qty', 'Unit CP', 'Unit Overhead', 'Unit Total Cost', 'Unit SP', 'Unit Profit', 'Line value'],
           align: ['right', 'left', 'left', 'right', 'right', 'right', 'right', 'right', 'right', 'right'],
           rows: lines.map((p, i) => [
             i + 1,

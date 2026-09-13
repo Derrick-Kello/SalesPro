@@ -210,9 +210,10 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
 
   const priceNum = parseFloat(price);
   const costNum = parseFloat(costPrice);
+  const rawCpe = req.body.overheadCost !== undefined ? req.body.overheadCost : req.body.costPriceExpenses;
   const cpeNum =
-    costPriceExpenses !== undefined && costPriceExpenses !== "" && costPriceExpenses !== null
-      ? parseFloat(costPriceExpenses)
+    rawCpe !== undefined && rawCpe !== "" && rawCpe !== null
+      ? parseFloat(rawCpe)
       : 0;
 
   if (!Number.isFinite(priceNum) || priceNum < 0) {
@@ -222,7 +223,7 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
     return res.status(400).json({ error: "Invalid cost price" });
   }
   if (!Number.isFinite(cpeNum) || cpeNum < 0) {
-    return res.status(400).json({ error: "Invalid cost price expenses" });
+    return res.status(400).json({ error: "Invalid overhead cost" });
   }
 
   const qtyParsed = parseInt(String(quantity ?? "0"), 10);
@@ -397,9 +398,10 @@ router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.edit
 
   const priceNum = parseFloat(price);
   const costNum = parseFloat(costPrice);
+  const rawCpe = req.body.overheadCost !== undefined ? req.body.overheadCost : req.body.costPriceExpenses;
   const cpeNum =
-    costPriceExpenses !== undefined && costPriceExpenses !== "" && costPriceExpenses !== null
-      ? parseFloat(costPriceExpenses)
+    rawCpe !== undefined && rawCpe !== "" && rawCpe !== null
+      ? parseFloat(rawCpe)
       : 0;
 
   if (!Number.isFinite(priceNum) || priceNum < 0) {
@@ -409,7 +411,7 @@ router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.edit
     return res.status(400).json({ error: "Invalid cost price" });
   }
   if (!Number.isFinite(cpeNum) || cpeNum < 0) {
-    return res.status(400).json({ error: "Invalid cost price expenses" });
+    return res.status(400).json({ error: "Invalid overhead cost" });
   }
 
   const barcodeClean = sanitizeBarcode(barcode);

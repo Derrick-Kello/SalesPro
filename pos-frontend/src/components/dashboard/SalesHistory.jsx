@@ -357,7 +357,7 @@ export default function SalesHistory() {
                 <th>Catalog price</th>
                 <th>Charged price (SP)</th>
                 <th>Unit CP</th>
-                <th>Unit CPE</th>
+                <th>Unit Overhead</th>
                 <th>Unit Total Cost</th>
                 <th>Line total</th>
                 <th>Profit (P)</th>
@@ -432,7 +432,7 @@ export default function SalesHistory() {
                         {(detail.balanceDue ?? 0) > 0.02 ? fmt(detail.balanceDue) : '—'}
                       </td>
                     </tr>
-                    <tr><td>Total cost of items (CP + CPE)</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(saleCost)}</td></tr>
+                    <tr><td>Total cost of items (CP + Overhead)</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(saleCost)}</td></tr>
                     <tr style={{ fontWeight: 700, color: saleGrossProfit >= 0 ? 'var(--success)' : 'var(--danger)' }}>
                       <td>Calculated profit (Net Revenue − Total Cost)</td><td style={{ textAlign: 'right' }}>{fmt(saleGrossProfit)}</td></tr>
                   </tbody>

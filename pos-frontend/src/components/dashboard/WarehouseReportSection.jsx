@@ -316,7 +316,7 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
                     <th>Category</th>
                     <th style={{ textAlign: 'right' }}>Qty</th>
                     <th style={{ textAlign: 'right' }}>Unit CP</th>
-                    <th style={{ textAlign: 'right' }}>Unit CPE</th>
+                    <th style={{ textAlign: 'right' }}>Unit Overhead</th>
                     <th style={{ textAlign: 'right' }}>Unit Total Cost</th>
                     <th style={{ textAlign: 'right' }}>Unit SP</th>
                     <th style={{ textAlign: 'right' }}>Unit Profit</th>

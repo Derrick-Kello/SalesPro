@@ -23,10 +23,10 @@ export function saleHasMarkup(sale) {
 }
 
 /**
- * Calculates total cost and profit given selling price, cost price, and cost price expenses (CPE).
+ * Calculates total cost and profit given selling price, cost price, and overhead cost.
  * Formula:
- *   Total Cost = Cost Price (CP) + Cost Price Expenses (CPE)
- *   Profit (P) = Selling Price (SP) - Total Cost = SP - (CP + CPE)
+ *   Total Cost = Cost Price (CP) + Overhead Cost
+ *   Profit (P) = Selling Price (SP) - Total Cost = SP - (CP + Overhead Cost)
  */
 export function calculateProductProfit(sellingPrice, costPrice, costPriceExpenses = 0) {
   const sp = Number(sellingPrice) || 0
