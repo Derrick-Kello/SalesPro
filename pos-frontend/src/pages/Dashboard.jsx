@@ -35,8 +35,7 @@ const SIDEBAR = [
   {
     label: 'Products', icon: Package2, perm: 'products.view',
     children: [
-      { key: 'products-parents',    label: 'Parent Products', icon: Layers },
-      { key: 'products-all',        label: 'All Products',   icon: List },
+      { key: 'products-all',        label: 'Products',       icon: List },
       { key: 'products-create',     label: 'Create Product', icon: PlusCircle, perm: 'products.create' },
       { key: 'products-labels',     label: 'Print Labels',   icon: Printer },
       { key: 'products-categories', label: 'Categories',     icon: Tag },

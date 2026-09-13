@@ -127,6 +127,7 @@ const EMPTY = {
   description: '',
   tagChips: [],
   tagDraft: '',
+  selectedParentId: '',
 }
 
 export function isParentProduct(p) {
@@ -213,11 +214,37 @@ export default function Products({ mode = 'parents' }) {
   }, [mode])
 
   function openAdd() {
-    setForm(EMPTY)
+    setForm({
+      ...EMPTY,
+      selectedParentId: '',
+    })
     setEditId(null)
     setEditingProduct(null)
     setSaveError('')
     setModal(true)
+  }
+
+  function handleSelectParent(parentIdStr) {
+    if (!parentIdStr) {
+      setForm((f) => ({
+        ...f,
+        selectedParentId: '',
+      }))
+      return
+    }
+    const pid = parseInt(parentIdStr, 10)
+    const parent = parentProducts.find((p) => p.id === pid)
+    if (!parent) return
+    setForm((f) => ({
+      ...f,
+      selectedParentId: String(pid),
+      category: parent.category || f.category,
+      price: parent.price != null ? parent.price : f.price,
+      costPrice: parent.costPrice != null ? parent.costPrice : f.costPrice,
+      costPriceExpenses:
+        parent.costPriceExpenses != null ? parent.costPriceExpenses : f.costPriceExpenses,
+      description: parent.description || f.description,
+    }))
   }
 
   function openEdit(p) {
@@ -260,6 +287,7 @@ export default function Products({ mode = 'parents' }) {
       description: p.description || '',
       tagChips: chips,
       tagDraft: '',
+      selectedParentId: '',
     })
     setEditId(p.id)
     setSaveError('')
@@ -304,11 +332,30 @@ export default function Products({ mode = 'parents' }) {
   }
 
   async function save() {
-    if (!form.name || !form.category || !form.price || form.costPrice === '' || form.costPrice === undefined) {
-      setSaveError('Name, category, selling price, and cost price are required')
+    const isAddingToParent = !editId && Boolean(form.selectedParentId)
+    const selectedParent = isAddingToParent
+      ? parentProducts.find((p) => p.id === parseInt(form.selectedParentId, 10))
+      : null
+
+    const tags = buildTagsPayload()
+
+    if (isAddingToParent) {
+      if (tags.length === 0 && !form.name.trim()) {
+        setSaveError('Please enter a variant name or add at least one variant tag')
+        return
+      }
+    } else {
+      if (!form.name.trim()) {
+        setSaveError('Product name is required')
+        return
+      }
+    }
+
+    if (!form.category || form.price === '' || form.price === undefined || form.costPrice === '' || form.costPrice === undefined) {
+      setSaveError('Category, selling price, and cost price are required')
       return
     }
-    const tags = buildTagsPayload()
+
     const baseName = form.name.trim()
     const baseBody = {
       category: form.category,
@@ -337,6 +384,16 @@ export default function Products({ mode = 'parents' }) {
             name: baseName,
           })
         }
+      } else if (isAddingToParent) {
+        // Adding variant(s) to existing parent
+        const parentIdNum = parseInt(form.selectedParentId, 10)
+        await api.post('/products', {
+          ...baseBody,
+          name: baseName ? (baseName.includes('(') ? baseName : variantProductName(selectedParent?.name || '', baseName)) : undefined,
+          variant: baseName ? parseVariantProductName(baseName).variantLabel || baseName : undefined,
+          parentId: parentIdNum,
+          tags: tags.length ? tags : undefined,
+        })
       } else {
         // Creating new product: creates parent and child variants atomically
         await api.post('/products', {
@@ -665,7 +722,7 @@ export default function Products({ mode = 'parents' }) {
               </button>
               <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls" style={{ display: 'none' }} onChange={handleImport} />
               <button className="btn btn-primary" onClick={openAdd} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <Plus size={15} strokeWidth={2.5} /> Add Product
+                <Plus size={15} strokeWidth={2.5} /> {isParentsTab ? 'Add Parent Product' : 'Add Variant'}
               </button>
             </>
           )}
@@ -845,10 +902,29 @@ export default function Products({ mode = 'parents' }) {
               ? (editingProduct && !isParentProduct(editingProduct)
                   ? `Edit Variant: ${editingProduct?.name || form.name}`
                   : `Edit Parent Product: ${editingProduct?.name || form.name}`)
-              : 'Add Product'
+              : isParentsTab
+                ? 'Create Parent Product'
+                : form.selectedParentId
+                  ? `Add Variant: ${parentProducts.find((p) => p.id === parseInt(form.selectedParentId, 10))?.name || 'Parent'}`
+                  : 'Add Product / Variant'
           }
           onClose={() => setModal(false)}
-          footer={<><button className="btn btn-outline" onClick={() => setModal(false)} disabled={saving}>Cancel</button><SaveBtn loading={saving} onClick={save}>Save Product</SaveBtn></>}
+          footer={
+            <>
+              <button className="btn btn-outline" onClick={() => setModal(false)} disabled={saving}>
+                Cancel
+              </button>
+              <SaveBtn loading={saving} onClick={save}>
+                {editId
+                  ? 'Save Changes'
+                  : isParentsTab
+                    ? 'Create Parent Product'
+                    : form.selectedParentId
+                      ? 'Add Variant'
+                      : 'Save Product'}
+              </SaveBtn>
+            </>
+          }
         >
           {editId && editingProduct && isParentProduct(editingProduct) && (
             <div style={{
@@ -861,7 +937,7 @@ export default function Products({ mode = 'parents' }) {
               color: 'var(--text)',
               lineHeight: 1.4,
             }}>
-              <strong>Parent Product:</strong> Saving changes to category, cost price, expenses, selling price, or description will <strong>automatically cascade to all child variant products</strong>.
+              <strong>Parent Product:</strong> Saving changes to category, cost price, overhead cost, selling price, or description will <strong>automatically cascade to all child variant products</strong>.
             </div>
           )}
 
@@ -880,8 +956,64 @@ export default function Products({ mode = 'parents' }) {
             </div>
           )}
 
+          {!editId && !isParentsTab && (
+            <div className="form-group" style={{ marginBottom: 14 }}>
+              <label style={{ fontWeight: 600 }}>Parent Product (Optional)</label>
+              <select
+                value={form.selectedParentId}
+                onChange={(e) => handleSelectParent(e.target.value)}
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)' }}
+              >
+                <option value="">— None (Create new parent / standalone product) —</option>
+                {parentProducts.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.category})
+                  </option>
+                ))}
+              </select>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, display: 'block' }}>
+                Select an existing parent product to add more variants to it, or choose None to create a standalone product.
+              </span>
+            </div>
+          )}
+
+          {!editId && form.selectedParentId && (
+            <div style={{
+              background: 'rgba(0, 102, 204, 0.08)',
+              border: '1px solid rgba(0, 102, 204, 0.25)',
+              borderRadius: 8,
+              padding: '10px 14px',
+              marginBottom: 16,
+              fontSize: 13,
+              color: 'var(--text)',
+              lineHeight: 1.4,
+            }}>
+              <strong>Adding variant(s) to Parent: {parentProducts.find((p) => p.id === parseInt(form.selectedParentId, 10))?.name}</strong>. Category, pricing, and overhead cost have been pre-filled from this parent. Add one or more variants below.
+            </div>
+          )}
+
           <div className="form-row">
-            <div className="form-group"><label>Name *</label><input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="Product name" autoFocus /></div>
+            <div className="form-group">
+              <label>
+                {form.selectedParentId
+                  ? 'Variant Name (or use tags below)'
+                  : isParentsTab
+                    ? 'Parent Product Name *'
+                    : 'Name *'}
+              </label>
+              <input
+                value={form.name}
+                onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                placeholder={
+                  form.selectedParentId
+                    ? 'e.g. Navy Blue (or leave blank and use tags below)'
+                    : isParentsTab
+                      ? 'e.g. Classic T-Shirt'
+                      : 'Product name'
+                }
+                autoFocus
+              />
+            </div>
             <div className="form-group"><label>Category *</label><input value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))} placeholder="e.g. Apparel" /></div>
           </div>
           <div className="form-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 12 }}>
@@ -953,11 +1085,15 @@ export default function Products({ mode = 'parents' }) {
           </div>
           {(!editId || (editingProduct && isParentProduct(editingProduct))) && (
             <div className="form-group">
-              <label>Variants / Tags</label>
+              <label>{form.selectedParentId ? 'Variants to Add' : 'Variants / Tags'}</label>
               <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 8px', lineHeight: 1.4 }}>
                 {editId
                   ? 'Each chip represents a child variant product. Adding a new tag creates the variant; removing a tag removes that variant.'
-                  : 'Type a variant, then comma—it becomes a chip. Each chip creates a variant product linked to this parent (e.g. Jeans (Black)).'}
+                  : form.selectedParentId
+                    ? `Type variant(s) (e.g. XL, XXL, 3XL), then comma—each chip will be created as a new variant under ${parentProducts.find((p) => p.id === parseInt(form.selectedParentId, 10))?.name || 'this parent'}.`
+                    : isParentsTab
+                      ? 'Type a variant (e.g. Red, Blue, XL), then comma—it becomes a chip. Each chip creates a child variant product linked to this parent.'
+                      : 'Type a variant, then comma—it becomes a chip. Each chip creates a variant product linked to this parent (e.g. Jeans (Black)).'}
               </p>
               <div
                 style={{

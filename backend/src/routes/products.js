@@ -204,8 +204,12 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
   const nameTrim = name != null ? String(name).trim() : "";
   const catTrim = category != null ? String(category).trim() : "";
 
-  if (!nameTrim || !catTrim || price === undefined || price === "" || costPrice === undefined || costPrice === "" || costPrice === null) {
+  const hasParentId = parentId != null && String(parentId).trim() !== "";
+  if (!hasParentId && (!nameTrim || !catTrim)) {
     return res.status(400).json({ error: "Name, category, selling price, and cost price are required" });
+  }
+  if (price === undefined || price === "" || costPrice === undefined || costPrice === "" || costPrice === null) {
+    return res.status(400).json({ error: "Selling price and cost price are required" });
   }
 
   const priceNum = parseFloat(price);
@@ -237,30 +241,119 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
 
   try {
     const product = await prisma.$transaction(async (tx) => {
-      // If creating an explicit variant with parentId
-      if (parentId != null) {
+      // If creating variant(s) linked to an existing parent
+      if (parentId != null && String(parentId).trim() !== "") {
         const pId = parseInt(parentId, 10);
-        await assertUniqueProductName(tx, nameTrim);
+        const parentRecord = await tx.product.findUnique({
+          where: { id: pId },
+          include: {
+            productTags: { include: { tag: true } },
+            inventory: true,
+          },
+        });
+        if (!parentRecord) {
+          const err = new Error("Parent product not found");
+          err.statusCode = 404;
+          throw err;
+        }
+
+        const hasVariantTags = Array.isArray(tags) && tags.length > 0;
+        if (hasVariantTags) {
+          const existingTags = (parentRecord.productTags || []).map((pt) => ({
+            name: pt.tag.name,
+            group: pt.tag.group,
+            quantity: pt.quantity,
+          }));
+          const existingTagNames = new Set(existingTags.map((t) => t.name.toLowerCase()));
+
+          const newTagsToAdd = [];
+          for (const t of tags) {
+            if (!t || !t.name) continue;
+            const nm = String(t.name).trim();
+            if (!nm) continue;
+            newTagsToAdd.push({
+              name: nm,
+              group: t.group ?? null,
+              quantity: t.quantity != null && Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : null,
+            });
+          }
+
+          const createdVariants = [];
+          for (const t of newTagsToAdd) {
+            const label = t.name;
+            const vName = variantProductName(parentRecord.name, label);
+            await assertUniqueProductName(tx, vName);
+
+            const vQty =
+              t.quantity != null && Number.isFinite(Number(t.quantity))
+                ? Math.max(0, Number(t.quantity))
+                : qty;
+
+            const v = await tx.product.create({
+              data: {
+                name: vName,
+                variant: label,
+                category: catTrim || parentRecord.category,
+                price: priceNum,
+                costPrice: costNum,
+                costPriceExpenses: cpeNum,
+                barcode: null,
+                description: description != null ? String(description) : parentRecord.description,
+                isParent: false,
+                parentId: pId,
+                inventory: {
+                  create: {
+                    quantity: vQty,
+                    lowStockAlert: low,
+                    supplier: supplierClean || parentRecord.inventory?.supplier,
+                  },
+                },
+                branches: bids.length ? { connect: bids.map((id) => ({ id })) } : undefined,
+                createdById: req.user.id,
+              },
+            });
+            createdVariants.push(v);
+          }
+
+          const combinedTags = [...existingTags];
+          for (const t of newTagsToAdd) {
+            if (!existingTagNames.has(t.name.toLowerCase())) {
+              combinedTags.push(t);
+              existingTagNames.add(t.name.toLowerCase());
+            }
+          }
+          await syncProductTags(tx, pId, combinedTags);
+
+          return tx.product.findUnique({
+            where: { id: createdVariants[0]?.id || pId },
+            include: productInclude,
+          });
+        }
+
+        // Single variant creation
+        const vName = nameTrim || variantProductName(parentRecord.name, req.body.variant || "Standard");
+        await assertUniqueProductName(tx, vName);
         const variantLabel = req.body.variant
           ? String(req.body.variant).trim()
-          : (parseVariantProductName(nameTrim).variantLabel || "Standard");
+          : (parseVariantProductName(vName).variantLabel || "Standard");
+
         const p = await tx.product.create({
           data: {
-            name: nameTrim,
+            name: vName,
             variant: variantLabel,
-            category: catTrim,
+            category: catTrim || parentRecord.category,
             price: priceNum,
             costPrice: costNum,
             costPriceExpenses: cpeNum,
             barcode: barcodeClean,
-            description: description != null ? String(description) : "",
+            description: description != null ? String(description) : parentRecord.description,
             isParent: false,
             parentId: pId,
             inventory: {
               create: {
                 quantity: qty,
                 lowStockAlert: low,
-                supplier: supplierClean,
+                supplier: supplierClean || parentRecord.inventory?.supplier,
               },
             },
             branches: bids.length ? { connect: bids.map((id) => ({ id })) } : undefined,
