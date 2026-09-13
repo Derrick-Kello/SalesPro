@@ -137,6 +137,111 @@ async function fixupDatabase() {
     await prisma.$executeRawUnsafe(
       `ALTER TABLE stock_transfers ADD COLUMN IF NOT EXISTS "totalValue" DOUBLE PRECISION NOT NULL DEFAULT 0`
     ).catch(() => {});
+
+    // Parent-variant hierarchy support
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE products ADD COLUMN IF NOT EXISTS "parentId" INTEGER REFERENCES products(id) ON DELETE CASCADE`
+    ).catch(() => {});
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE products ADD COLUMN IF NOT EXISTS "isParent" BOOLEAN NOT NULL DEFAULT false`
+    ).catch(() => {});
+    await prisma.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "products_parentId_idx" ON products("parentId")`
+    ).catch(() => {});
+
+    // Legacy data migration for products without parentId / isParent set
+    try {
+      const unclassified = await prisma.product.findMany({
+        where: { parentId: null, isParent: false, isActive: true },
+        select: {
+          id: true,
+          name: true,
+          category: true,
+          price: true,
+          costPrice: true,
+          costPriceExpenses: true,
+          description: true,
+          barcode: true,
+        },
+      });
+
+      if (unclassified.length > 0) {
+        const { parseVariantProductName } = require("./utils/productNames");
+        const parentMap = new Map();
+
+        // Check existing database products that already have isParent = true
+        const existingParents = await prisma.product.findMany({
+          where: { isParent: true, isActive: true },
+          select: { id: true, name: true },
+        });
+        for (const ep of existingParents) {
+          parentMap.set(ep.name.trim().toLowerCase(), ep);
+        }
+
+        // Pass 1: Standalone products (no variant in name) become parent products
+        for (const p of unclassified) {
+          const { variantLabel, base } = parseVariantProductName(p.name);
+          if (!variantLabel) {
+            parentMap.set(base.trim().toLowerCase(), p);
+            await prisma.product.update({
+              where: { id: p.id },
+              data: { isParent: true },
+            }).catch(() => {});
+          }
+        }
+
+        // Pass 2: Products with variant in name link to parent (or create base parent)
+        for (const p of unclassified) {
+          const { variantLabel, base } = parseVariantProductName(p.name);
+          if (variantLabel) {
+            const key = base.trim().toLowerCase();
+            let parent = parentMap.get(key);
+            if (!parent) {
+              parent = await prisma.product.findFirst({
+                where: { name: { equals: base.trim(), mode: "insensitive" }, isActive: true },
+              });
+              if (!parent) {
+                parent = await prisma.product.create({
+                  data: {
+                    name: base.trim(),
+                    variant: "Standard",
+                    category: p.category,
+                    price: p.price,
+                    costPrice: p.costPrice,
+                    costPriceExpenses: p.costPriceExpenses,
+                    description: p.description,
+                    isParent: true,
+                    parentId: null,
+                  },
+                }).catch(() => null);
+              } else {
+                await prisma.product.update({
+                  where: { id: parent.id },
+                  data: { isParent: true },
+                }).catch(() => {});
+              }
+              if (parent) {
+                parentMap.set(key, parent);
+              }
+            }
+
+            if (parent && parent.id !== p.id) {
+              await prisma.product.update({
+                where: { id: p.id },
+                data: { parentId: parent.id, isParent: false },
+              }).catch(() => {});
+            } else {
+              await prisma.product.update({
+                where: { id: p.id },
+                data: { isParent: true },
+              }).catch(() => {});
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.error("[startup] Parent/variant migration warning:", e.message);
+    }
   } catch (err) {
     console.error("[startup] DB fixup warning:", err.message);
   }

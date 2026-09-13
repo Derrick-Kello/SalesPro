@@ -5,7 +5,7 @@ const prisma = require("../prisma/client");
 const transactionOptions = require("../prisma/transactionOptions");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { syncProductTags } = require("../utils/tagHelpers");
-const { assertUniqueProductName } = require("../utils/productNames");
+const { assertUniqueProductName, variantProductName, parseVariantProductName } = require("../utils/productNames");
 
 function sanitizeBranchIds(branchIds) {
   if (!Array.isArray(branchIds)) return [];
@@ -35,6 +35,21 @@ const productInclude = {
   inventory: true,
   branches: { select: { id: true, name: true } },
   productTags: { include: { tag: { select: { id: true, name: true, group: true } } } },
+  parent: { select: { id: true, name: true } },
+  variants: {
+    where: { isActive: true },
+    select: {
+      id: true,
+      name: true,
+      variant: true,
+      price: true,
+      costPrice: true,
+      costPriceExpenses: true,
+      barcode: true,
+      inventory: { select: { quantity: true, lowStockAlert: true } },
+    },
+    orderBy: { name: "asc" },
+  },
 };
 
 function mapProduct(p) {
@@ -54,11 +69,25 @@ function mapProduct(p) {
 
 // Get all active products, with their current stock levels
 // Pass ?branchId=X to filter products assigned to a specific branch
+// Pass ?view=parents to only get parent products
 router.get("/", async (req, res) => {
   try {
-    const { search, category, branchId } = req.query;
+    const { search, category, branchId, view } = req.query;
 
     const conditions = [{ isActive: true }];
+    if (view === "parents") {
+      conditions.push({
+        OR: [
+          { isParent: true },
+          { parentId: null },
+        ],
+      });
+    } else if (view === "variants") {
+      conditions.push({
+        isParent: false,
+        parentId: { not: null },
+      });
+    }
     if (search) {
       conditions.push({
         OR: [
@@ -168,6 +197,8 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
     supplier,
     branchIds,
     tags,
+    parentId,
+    isParent,
   } = req.body;
 
   const nameTrim = name != null ? String(name).trim() : "";
@@ -201,11 +232,56 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
 
   const barcodeClean = sanitizeBarcode(barcode);
   const bids = sanitizeBranchIds(branchIds);
+  const supplierClean = supplier != null && String(supplier).trim() !== "" ? String(supplier).trim() : null;
 
   try {
     const product = await prisma.$transaction(async (tx) => {
+      // If creating an explicit variant with parentId
+      if (parentId != null) {
+        const pId = parseInt(parentId, 10);
+        await assertUniqueProductName(tx, nameTrim);
+        const variantLabel = req.body.variant
+          ? String(req.body.variant).trim()
+          : (parseVariantProductName(nameTrim).variantLabel || "Standard");
+        const p = await tx.product.create({
+          data: {
+            name: nameTrim,
+            variant: variantLabel,
+            category: catTrim,
+            price: priceNum,
+            costPrice: costNum,
+            costPriceExpenses: cpeNum,
+            barcode: barcodeClean,
+            description: description != null ? String(description) : "",
+            isParent: false,
+            parentId: pId,
+            inventory: {
+              create: {
+                quantity: qty,
+                lowStockAlert: low,
+                supplier: supplierClean,
+              },
+            },
+            branches: bids.length ? { connect: bids.map((id) => ({ id })) } : undefined,
+            createdById: req.user.id,
+          },
+        });
+        if (tags !== undefined) {
+          await syncProductTags(tx, p.id, tags);
+        }
+        return tx.product.findUnique({
+          where: { id: p.id },
+          include: productInclude,
+        });
+      }
+
+      // Check unique parent name
       await assertUniqueProductName(tx, nameTrim);
-      const p = await tx.product.create({
+
+      const hasVariantTags = Array.isArray(tags) && tags.length > 0;
+
+      // Create parent product
+      const parent = await tx.product.create({
         data: {
           name: nameTrim,
           variant: "Standard",
@@ -215,26 +291,66 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
           costPriceExpenses: cpeNum,
           barcode: barcodeClean,
           description: description != null ? String(description) : "",
+          isParent: true,
+          parentId: null,
           inventory: {
             create: {
-              quantity: qty,
+              quantity: hasVariantTags ? 0 : qty,
               lowStockAlert: low,
-              supplier:
-                supplier != null && String(supplier).trim() !== ""
-                  ? String(supplier).trim()
-                  : null,
+              supplier: supplierClean,
             },
           },
           branches: bids.length ? { connect: bids.map((id) => ({ id })) } : undefined,
           createdById: req.user.id,
         },
       });
-      await syncProductTags(tx, p.id, tags);
+
+      if (hasVariantTags) {
+        await syncProductTags(tx, parent.id, tags);
+
+        // Create variants for each tag
+        for (const t of tags) {
+          if (!t || !t.name) continue;
+          const label = String(t.name).trim();
+          const vName = variantProductName(nameTrim, label);
+          await assertUniqueProductName(tx, vName);
+          const vQty =
+            t.quantity != null && Number.isFinite(Number(t.quantity))
+              ? Math.max(0, Number(t.quantity))
+              : qty;
+
+          await tx.product.create({
+            data: {
+              name: vName,
+              variant: label,
+              category: catTrim,
+              price: priceNum,
+              costPrice: costNum,
+              costPriceExpenses: cpeNum,
+              barcode: null,
+              description: description != null ? String(description) : "",
+              isParent: false,
+              parentId: parent.id,
+              inventory: {
+                create: {
+                  quantity: vQty,
+                  lowStockAlert: low,
+                  supplier: supplierClean,
+                },
+              },
+              branches: bids.length ? { connect: bids.map((id) => ({ id })) } : undefined,
+              createdById: req.user.id,
+            },
+          });
+        }
+      }
+
       return tx.product.findUnique({
-        where: { id: p.id },
+        where: { id: parent.id },
         include: productInclude,
       });
     }, transactionOptions);
+
     res.status(201).json(mapProduct(product));
   } catch (err) {
     console.error("[POST /products]", err);
@@ -297,33 +413,170 @@ router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.edit
   }
 
   const barcodeClean = sanitizeBarcode(barcode);
+  const bids = Array.isArray(branchIds) ? sanitizeBranchIds(branchIds) : null;
 
   try {
     const product = await prisma.$transaction(async (tx) => {
-      const data = {
+      const existing = await tx.product.findUnique({
+        where: { id },
+        include: { variants: true },
+      });
+      if (!existing) {
+        const err = new Error("Product not found");
+        err.status = 404;
+        throw err;
+      }
+
+      await assertUniqueProductName(tx, nameTrim, id);
+
+      const isParentProduct = existing.isParent || existing.parentId == null;
+
+      if (!isParentProduct) {
+        // ── Single Variant Edit: update only this variant row ──
+        const variantData = {
+          name: nameTrim,
+          category: catTrim,
+          price: priceNum,
+          costPrice: costNum,
+          costPriceExpenses: cpeNum,
+          barcode: barcodeClean,
+          description: description != null ? String(description) : "",
+        };
+        if (bids !== null) {
+          variantData.branches = { set: bids.map((bid) => ({ id: bid })) };
+        }
+        await tx.product.update({ where: { id }, data: variantData });
+        if (tags !== undefined) {
+          await syncProductTags(tx, id, tags);
+        }
+        return tx.product.findUnique({
+          where: { id },
+          include: productInclude,
+        });
+      }
+
+      // ── Parent Product Edit: update parent AND cascade to all variants ──
+      const parentData = {
         name: nameTrim,
-        variant: "Standard",
         category: catTrim,
         price: priceNum,
         costPrice: costNum,
         costPriceExpenses: cpeNum,
         barcode: barcodeClean,
         description: description != null ? String(description) : "",
+        isParent: true,
       };
-      if (Array.isArray(branchIds)) {
-        const bids = sanitizeBranchIds(branchIds);
-        data.branches = { set: bids.map((bid) => ({ id: bid })) };
+      if (bids !== null) {
+        parentData.branches = { set: bids.map((bid) => ({ id: bid })) };
       }
-      await assertUniqueProductName(tx, nameTrim, id);
-      await tx.product.update({ where: { id }, data });
+      await tx.product.update({ where: { id }, data: parentData });
       if (tags !== undefined) {
         await syncProductTags(tx, id, tags);
       }
+
+      // Fetch all active variants of this parent
+      const currentVariants = await tx.product.findMany({
+        where: { parentId: id, isActive: true },
+      });
+
+      const sharedVariantUpdate = {
+        category: catTrim,
+        price: priceNum,
+        costPrice: costNum,
+        costPriceExpenses: cpeNum,
+        description: description != null ? String(description) : "",
+        ...(bids !== null ? { branches: { set: bids.map((bid) => ({ id: bid })) } } : {}),
+      };
+
+      if (Array.isArray(tags)) {
+        // Tag chips provided: synchronize variants (add new, update existing, soft-delete removed)
+        const tagMap = new Map();
+        for (const t of tags) {
+          if (t && t.name) {
+            tagMap.set(String(t.name).trim().toLowerCase(), t);
+          }
+        }
+
+        for (const v of currentVariants) {
+          const { variantLabel } = parseVariantProductName(v.name);
+          const vKey = (variantLabel || v.variant || "").trim().toLowerCase();
+
+          if (tagMap.has(vKey)) {
+            // Variant kept: cascade shared fields + update base name
+            const label = variantLabel || v.variant || tagMap.get(vKey).name;
+            const updatedVName = variantProductName(nameTrim, label);
+            await tx.product.update({
+              where: { id: v.id },
+              data: {
+                ...sharedVariantUpdate,
+                name: updatedVName,
+              },
+            });
+            tagMap.delete(vKey);
+          } else {
+            // Variant removed in tags list: soft delete
+            await tx.product.update({
+              where: { id: v.id },
+              data: { isActive: false },
+            });
+          }
+        }
+
+        // Add brand new variants for any remaining tags
+        for (const [_, newTag] of tagMap) {
+          const label = String(newTag.name).trim();
+          const newVName = variantProductName(nameTrim, label);
+          await assertUniqueProductName(tx, newVName);
+          const vQty =
+            newTag.quantity != null && Number.isFinite(Number(newTag.quantity))
+              ? Math.max(0, Number(newTag.quantity))
+              : 0;
+
+          await tx.product.create({
+            data: {
+              name: newVName,
+              variant: label,
+              category: catTrim,
+              price: priceNum,
+              costPrice: costNum,
+              costPriceExpenses: cpeNum,
+              barcode: null,
+              description: description != null ? String(description) : "",
+              isParent: false,
+              parentId: id,
+              inventory: {
+                create: {
+                  quantity: vQty,
+                  lowStockAlert: 10,
+                },
+              },
+              branches: bids !== null && bids.length ? { connect: bids.map((bid) => ({ id: bid })) } : undefined,
+              createdById: req.user.id,
+            },
+          });
+        }
+      } else {
+        // No tags array passed: cascade shared fields & new name to all existing variants
+        for (const v of currentVariants) {
+          const { variantLabel } = parseVariantProductName(v.name);
+          const label = variantLabel || v.variant;
+          const updatedVName = label ? variantProductName(nameTrim, label) : v.name;
+          await tx.product.update({
+            where: { id: v.id },
+            data: {
+              ...sharedVariantUpdate,
+              name: updatedVName,
+            },
+          });
+        }
+      }
+
       return tx.product.findUnique({
         where: { id },
         include: productInclude,
       });
     }, transactionOptions);
+
     res.json(mapProduct(product));
   } catch (err) {
     console.error("[PUT /products/:id]", err);
@@ -349,10 +602,23 @@ router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.edit
 // Soft delete - we mark it inactive rather than removing it from the database
 router.delete("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.delete"), async (req, res) => {
   try {
-    await prisma.product.update({
-      where: { id: parseInt(req.params.id) },
-      data: { isActive: false },
-    });
+    const id = parseInt(req.params.id, 10);
+    const existing = await prisma.product.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: "Product not found" });
+
+    if (existing.isParent || existing.parentId == null) {
+      // Soft-delete parent AND its child variants
+      await prisma.$transaction([
+        prisma.product.update({ where: { id }, data: { isActive: false } }),
+        prisma.product.updateMany({ where: { parentId: id }, data: { isActive: false } }),
+      ]);
+    } else {
+      // Soft-delete only this variant
+      await prisma.product.update({
+        where: { id },
+        data: { isActive: false },
+      });
+    }
     res.json({ message: "Product removed" });
   } catch (err) {
     res.status(500).json({ error: "Could not remove product" });

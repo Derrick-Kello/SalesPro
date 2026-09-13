@@ -9,7 +9,7 @@ import { useAsync } from '../../hooks/useAsync'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
 import BarcodeDisplay from '../BarcodeDisplay'
 import BarcodePrintSheet from '../BarcodePrintSheet'
-import { Plus, Pencil, Trash2, Search, Barcode, FileDown, FileUp, FileText, X } from 'lucide-react'
+import { Plus, Pencil, Trash2, Search, Barcode, FileDown, FileUp, FileText, X, Layers, List } from 'lucide-react'
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import * as XLSX from 'xlsx'
@@ -129,17 +129,27 @@ const EMPTY = {
   tagDraft: '',
 }
 
-export default function Products({ mode = 'all' }) {
+export function isParentProduct(p) {
+  if (!p) return false
+  if (p.isParent) return true
+  if (p.parentId != null) return false
+  const { variantLabel } = parseVariantProductName(p.name)
+  return !variantLabel
+}
+
+export default function Products({ mode = 'parents' }) {
   const { fmt } = useCurrency()
-  const { showInfo } = useAlert()
+  const { showInfo, showError } = useAlert()
   const { can } = usePermissions()
   const canEdit = can('products.edit') || can('products.create')
+  const [currentTab, setCurrentTab] = useState(mode === 'all' ? 'all' : 'parents')
   const [products, setProducts] = useState([])
   const [branches, setBranches] = useState([])
   const [search, setSearch] = useState('')
   const [modal, setModal] = useState(mode === 'create')
   const [form, setForm] = useState(EMPTY)
   const [editId, setEditId] = useState(null)
+  const [editingProduct, setEditingProduct] = useState(null)
   const [printOpen, setPrintOpen] = useState(mode === 'labels')
   const [importError, setImportError] = useState('')
   const [tableLoading, setTableLoading] = useState(true)
@@ -154,47 +164,87 @@ export default function Products({ mode = 'all' }) {
         api.get('/branches').catch(() => []),
       ])
       setProducts(p)
-      setBranches(b.filter(br => br.isActive))
-    } catch {} finally { if (!silent) setTableLoading(false) }
+      setBranches(b.filter((br) => br.isActive))
+    } catch {} finally {
+      if (!silent) setTableLoading(false)
+    }
   }
 
-  useEffect(() => { load() }, [])
-  useTabRefresh('products-all', () => load(true))
-
-  // Open create modal when mode switches to 'create'
   useEffect(() => {
-    if (mode === 'create') { setForm(EMPTY); setEditId(null); setSaveError(''); setModal(true) }
-    if (mode === 'labels') { setPrintOpen(true) }
+    load()
+  }, [])
+  useTabRefresh('products-all', () => load(true))
+  useTabRefresh('products-parents', () => load(true))
+
+  // Sync mode changes from sidebar routing
+  useEffect(() => {
+    if (mode === 'parents' || mode === 'all') {
+      setCurrentTab(mode)
+    }
+    if (mode === 'create') {
+      setForm(EMPTY)
+      setEditId(null)
+      setEditingProduct(null)
+      setSaveError('')
+      setModal(true)
+    }
+    if (mode === 'labels') {
+      setPrintOpen(true)
+    }
   }, [mode])
 
-  function openAdd() { setForm(EMPTY); setEditId(null); setSaveError(''); setModal(true) }
+  function openAdd() {
+    setForm(EMPTY)
+    setEditId(null)
+    setEditingProduct(null)
+    setSaveError('')
+    setModal(true)
+  }
 
   function openEdit(p) {
-    const { base, variantLabel } = parseVariantProductName(p.name)
-    const chips = variantLabel
-      ? [{ name: variantLabel, quantity: null }]
-      : (p.tags || []).length
-        ? dedupeTagsForSave(
-            (p.tags || []).map((t) => ({
-              name: String(t.name ?? '').trim(),
-              quantity:
-                t.quantity != null && Number.isFinite(Number(t.quantity))
-                  ? Number(t.quantity)
-                  : null,
-            })).filter((c) => c.name),
-          )
-        : []
+    setEditingProduct(p)
+    const isParent = isParentProduct(p)
+    let chips = []
+
+    if (isParent) {
+      if (p.variants && p.variants.length > 0) {
+        chips = p.variants.map((v) => {
+          const { variantLabel } = parseVariantProductName(v.name)
+          return {
+            name: variantLabel || v.variant || v.name,
+            quantity: v.inventory?.quantity ?? null,
+          }
+        })
+      } else if (p.tags && p.tags.length > 0) {
+        chips = dedupeTagsForSave(
+          p.tags.map((t) => ({
+            name: String(t.name ?? '').trim(),
+            quantity:
+              t.quantity != null && Number.isFinite(Number(t.quantity))
+                ? Number(t.quantity)
+                : null,
+          })).filter((c) => c.name)
+        )
+      }
+    } else {
+      const { variantLabel } = parseVariantProductName(p.name)
+      chips = variantLabel ? [{ name: variantLabel, quantity: null }] : []
+    }
+
     setForm({
-      name: base || p.name,
+      name: p.name,
       category: p.category,
       price: p.price,
       costPrice: p.costPrice != null ? p.costPrice : '',
       costPriceExpenses: p.costPriceExpenses != null ? p.costPriceExpenses : '',
-      barcode: p.barcode || '', description: p.description || '',
+      barcode: p.barcode || '',
+      description: p.description || '',
       tagChips: chips,
       tagDraft: '',
     })
-    setEditId(p.id); setSaveError(''); setModal(true)
+    setEditId(p.id)
+    setSaveError('')
+    setModal(true)
   }
 
   function commitTagsFromDraft(chips, draft) {
@@ -234,64 +284,50 @@ export default function Products({ mode = 'all' }) {
     }))
   }
 
-  async function createVariantProducts(baseBody, baseName, tags, skipKeys = new Set()) {
-    const createdNames = new Set()
-    for (const t of tags) {
-      const variantName = variantProductName(baseName, t.name)
-      const key = normalizeProductNameKey(variantName)
-      if (createdNames.has(key) || skipKeys.has(key)) continue
-      if (productNameExists(products, variantName)) {
-        throw new Error(`Product "${variantName}" already exists`)
-      }
-      createdNames.add(key)
-      await api.post('/products', {
-        ...baseBody,
-        name: variantName,
-        barcode: null,
-        tags: [],
-      })
-    }
-  }
-
   async function save() {
-    if (!form.name || !form.category || !form.price || form.costPrice === '' || form.costPrice === undefined) { setSaveError('Name, category, selling price, and cost price are required'); return }
+    if (!form.name || !form.category || !form.price || form.costPrice === '' || form.costPrice === undefined) {
+      setSaveError('Name, category, selling price, and cost price are required')
+      return
+    }
     const tags = buildTagsPayload()
     const baseName = form.name.trim()
     const baseBody = {
       category: form.category,
       price: form.price,
       costPrice: form.costPrice,
-      costPriceExpenses: form.costPriceExpenses !== '' && form.costPriceExpenses != null ? form.costPriceExpenses : 0,
+      costPriceExpenses:
+        form.costPriceExpenses !== '' && form.costPriceExpenses != null ? form.costPriceExpenses : 0,
       barcode: form.barcode?.trim() ? form.barcode.trim() : null,
       description: form.description || '',
     }
+
     await runSave(async () => {
       if (editId) {
-        const primaryName =
-          tags.length > 0 ? variantProductName(baseName, tags[0].name) : baseName
-        if (productNameExists(products, primaryName, editId)) {
-          throw new Error(`Product "${primaryName}" already exists`)
+        const isParent = editingProduct ? isParentProduct(editingProduct) : true
+        if (isParent) {
+          // Editing parent: updates parent and cascades shared fields & tag variants in backend
+          await api.put(`/products/${editId}`, {
+            ...baseBody,
+            name: baseName,
+            tags,
+          })
+        } else {
+          // Editing single variant: updates ONLY this variant product
+          await api.put(`/products/${editId}`, {
+            ...baseBody,
+            name: baseName,
+          })
         }
-        await api.put(`/products/${editId}`, {
-          ...baseBody,
-          name: primaryName,
-          tags: [],
-        })
-        for (const t of tags) {
-          const vName = variantProductName(baseName, t.name)
-          if (normalizeProductNameKey(vName) === normalizeProductNameKey(primaryName)) continue
-          if (productNameExists(products, vName)) continue
-          await api.post('/products', { ...baseBody, name: vName, barcode: null, tags: [] })
-        }
-      } else if (tags.length) {
-        await createVariantProducts(baseBody, baseName, tags)
       } else {
-        if (productNameExists(products, baseName)) {
-          throw new Error(`Product "${baseName}" already exists`)
-        }
-        await api.post('/products', { ...baseBody, name: baseName, tags: [] })
+        // Creating new product: creates parent and child variants atomically
+        await api.post('/products', {
+          ...baseBody,
+          name: baseName,
+          tags,
+        })
       }
-      setModal(false); load()
+      setModal(false)
+      load()
     })
   }
 
@@ -303,64 +339,97 @@ export default function Products({ mode = 'all' }) {
 
   // ── Export PDF ──
   function exportPDF() {
+    const isParents = currentTab === 'parents'
     const doc = new jsPDF({ orientation: 'landscape' })
     doc.setFontSize(14)
-    doc.text('Products List', 14, 16)
+    doc.text(isParents ? 'Parent Products List' : 'All Products List', 14, 16)
     autoTable(doc, {
       startY: 22,
-      head: [['#', 'Name', 'Category', 'Tags', 'Cost Price (CP)', 'Expenses (CPE)', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Stock']],
-      body: filtered.map(p => {
+      head: [
+        isParents
+          ? ['#', 'Name', 'Category', 'Variants', 'Cost Price (CP)', 'Expenses (CPE)', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Total Stock']
+          : ['#', 'Name', 'Type', 'Category', 'Tags / Variant', 'Cost Price (CP)', 'Expenses (CPE)', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Stock']
+      ],
+      body: filtered.map((p) => {
         const cp = p.costPrice ?? 0
         const cpe = p.costPriceExpenses ?? 0
         const totalCost = cp + cpe
         const profit = (p.price ?? 0) - totalCost
+        const isParent = isParentProduct(p)
+        const variantCount = (p.variants || []).length
+        const totalStock = variantCount > 0
+          ? (p.variants || []).reduce((sum, v) => sum + (v.inventory?.quantity ?? 0), 0)
+          : (p.inventory?.quantity ?? 0)
+
+        if (isParents) {
+          const vStr = variantCount > 0
+            ? `${variantCount} variant${variantCount > 1 ? 's' : ''}`
+            : (p.tags || []).length > 0
+              ? `${p.tags.length} variant${p.tags.length > 1 ? 's' : ''}`
+              : 'Single'
+          return [
+            p.id, p.name, p.category, vStr,
+            fmt(cp), fmt(cpe), fmt(totalCost), fmt(p.price), fmt(profit),
+            p.barcode || '—', totalStock,
+          ]
+        }
+
+        const tagStr = !isParent
+          ? (parseVariantProductName(p.name).variantLabel || p.variant || '—')
+          : (p.tags || []).map((t) => t.name).join(', ') || '—'
+
         return [
-          p.id, productDisplayName(p), p.category,
-          (p.tags || []).length === 0
-            ? '—'
-            : (p.tags || [])
-                .map((t) =>
-                  t.quantity != null && Number.isFinite(Number(t.quantity))
-                    ? `${t.name} (${t.quantity})`
-                    : t.name
-                )
-                .join(', '),
-          fmt(cp),
-          fmt(cpe),
-          fmt(totalCost),
-          fmt(p.price),
-          fmt(profit),
-          p.barcode || '—',
-          p.inventory?.quantity ?? 0,
+          p.id, productDisplayName(p), isParent ? 'Parent' : 'Variant', p.category, tagStr,
+          fmt(cp), fmt(cpe), fmt(totalCost), fmt(p.price), fmt(profit),
+          p.barcode || '—', p.inventory?.quantity ?? 0,
         ]
       }),
       styles: { fontSize: 8 },
       headStyles: { fillColor: [0, 102, 204] },
     })
-    doc.save('products.pdf')
+    doc.save(isParents ? 'parent-products.pdf' : 'all-products.pdf')
   }
 
   // ── Export Excel ──
   function exportExcel() {
-    const rows = filtered.map(p => {
+    const isParents = currentTab === 'parents'
+    const rows = filtered.map((p) => {
       const cp = p.costPrice ?? 0
       const cpe = p.costPriceExpenses ?? 0
       const totalCost = cp + cpe
       const profit = (p.price ?? 0) - totalCost
+      const isParent = isParentProduct(p)
+      const variantCount = (p.variants || []).length
+      const totalStock = variantCount > 0
+        ? (p.variants || []).reduce((sum, v) => sum + (v.inventory?.quantity ?? 0), 0)
+        : (p.inventory?.quantity ?? 0)
+
+      if (isParents) {
+        return {
+          ID: p.id,
+          Name: p.name,
+          Category: p.category,
+          VariantsCount: variantCount,
+          CostPrice: cp,
+          CostPriceExpenses: cpe,
+          TotalCost: totalCost,
+          SellingPrice: p.price,
+          Profit: profit,
+          Barcode: p.barcode || '',
+          TotalStock: totalStock,
+          LowStockAlert: p.inventory?.lowStockAlert ?? 10,
+          Supplier: p.inventory?.supplier || '',
+          Description: p.description || '',
+        }
+      }
+
       return {
         ID: p.id,
         Name: productDisplayName(p),
+        Type: isParent ? 'Parent' : 'Variant',
         Category: p.category,
-        Tags:
-          (p.tags || []).length === 0
-            ? ''
-            : (p.tags || [])
-                .map((t) =>
-                  t.quantity != null && Number.isFinite(Number(t.quantity))
-                    ? `${t.name}=${t.quantity}`
-                    : t.name
-                )
-                .join(', '),
+        VariantLabel: !isParent ? (parseVariantProductName(p.name).variantLabel || p.variant || '') : '',
+        Tags: (p.tags || []).map((t) => t.name).join(', '),
         CostPrice: cp,
         CostPriceExpenses: cpe,
         TotalCost: totalCost,
@@ -375,8 +444,8 @@ export default function Products({ mode = 'all' }) {
     })
     const ws = XLSX.utils.json_to_sheet(rows)
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, 'Products')
-    XLSX.writeFile(wb, 'products.xlsx')
+    XLSX.utils.book_append_sheet(wb, ws, isParents ? 'Parent Products' : 'All Products')
+    XLSX.writeFile(wb, isParents ? 'parent-products.xlsx' : 'all-products.xlsx')
   }
 
   function downloadImportTemplate() {
@@ -445,36 +514,26 @@ export default function Products({ mode = 'all' }) {
               lowStockAlert: parseInt(r.low_stock_alert ?? r.lowstockalert ?? 10, 10) || 10,
               supplier: r.supplier ?? r.vendor ?? '',
             }
+            const nameKey = normalizeProductNameKey(name)
+            if (existingKeys.has(nameKey)) {
+              skipNotes.push(`"${name}" already exists`)
+              skipped++
+              continue
+            }
             if (tagsPayload.length) {
-              const createdNames = new Set()
+              await api.post('/products', {
+                ...basePayload,
+                tags: tagsPayload,
+              })
+              existingKeys.add(nameKey)
               for (const t of tagsPayload) {
-                const variantName = variantProductName(name, t.name)
-                const key = normalizeProductNameKey(variantName)
-                if (createdNames.has(key) || existingKeys.has(key)) {
-                  skipNotes.push(`duplicate variant "${variantName}"`)
-                  skipped++
-                  continue
-                }
-                createdNames.add(key)
-                existingKeys.add(key)
-                await api.post('/products', {
-                  ...basePayload,
-                  name: variantName,
-                  barcode: null,
-                  tags: [],
-                })
-                imported++
+                existingKeys.add(normalizeProductNameKey(variantProductName(name, t.name)))
               }
+              imported += 1 + tagsPayload.length
             } else {
-              const nameKey = normalizeProductNameKey(name)
-              if (existingKeys.has(nameKey)) {
-                skipNotes.push(`"${name}" already exists`)
-                skipped++
-              } else {
-                await api.post('/products', { ...basePayload, tags: [] })
-                existingKeys.add(nameKey)
-                imported++
-              }
+              await api.post('/products', { ...basePayload, tags: [] })
+              existingKeys.add(nameKey)
+              imported++
             }
           } catch { skipped++ }
         }
@@ -491,14 +550,19 @@ export default function Products({ mode = 'all' }) {
     e.target.value = ''
   }
 
-  const filtered = products.filter((p) => {
+  const parentProducts = products.filter(isParentProduct)
+  const allProducts = products
+  const activeList = currentTab === 'parents' ? parentProducts : allProducts
+
+  const filtered = activeList.filter((p) => {
     const q = search.trim().toLowerCase()
     if (!q) return true
     return (
       productDisplayName(p).toLowerCase().includes(q) ||
       (p.barcode && p.barcode.includes(search)) ||
       p.category.toLowerCase().includes(q) ||
-      (p.tags || []).some((t) => t.name && String(t.name).toLowerCase().includes(q))
+      (p.tags || []).some((t) => t.name && String(t.name).toLowerCase().includes(q)) ||
+      (p.variants || []).some((v) => v.name && String(v.name).toLowerCase().includes(q))
     )
   })
 
@@ -520,12 +584,39 @@ export default function Products({ mode = 'all' }) {
     }
   }
 
-  const tableCols = (canEdit ? 13 : 11)
+  const isParentsTab = currentTab === 'parents'
+  const tableCols = (canEdit ? 13 : 11) + (isParentsTab ? 0 : 1)
 
   return (
     <div>
+      {/* Sub-tabs / View switcher */}
+      <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
+        <button
+          type="button"
+          className={`btn ${isParentsTab ? 'btn-primary' : 'btn-outline'}`}
+          onClick={() => {
+            setCurrentTab('parents')
+            clear()
+          }}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, padding: '7px 16px', borderRadius: 8 }}
+        >
+          <Layers size={15} /> Parent Products ({parentProducts.length})
+        </button>
+        <button
+          type="button"
+          className={`btn ${!isParentsTab ? 'btn-primary' : 'btn-outline'}`}
+          onClick={() => {
+            setCurrentTab('all')
+            clear()
+          }}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, padding: '7px 16px', borderRadius: 8 }}
+        >
+          <List size={15} /> All Products ({allProducts.length})
+        </button>
+      </div>
+
       <div className="section-header">
-        <h2>All Products</h2>
+        <h2>{isParentsTab ? 'Parent Products' : 'All Products'}</h2>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {/* Export buttons */}
           <button className="btn btn-outline" onClick={exportPDF} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -562,16 +653,19 @@ export default function Products({ mode = 'all' }) {
           <strong>Import</strong>: optional spreadsheet column{' '}
           <code style={{ fontSize: 12 }}>tags</code> (aliases:{' '}
           <code style={{ fontSize: 12 }}>tag_breakdown</code>,{' '}
-          <code style={{ fontSize: 12 }}>variants</code>). Same rules as adding a product — comma-separated; use{' '}
-          <code style={{ fontSize: 12 }}>XL=10</code> to put units on that tag. If any tag has a number, the{' '}
-          <strong>sum of those numbers must equal the row stock</strong> so the breakdown matches total inventory.
+          <code style={{ fontSize: 12 }}>variants</code>). When tags are present, both the parent product and child variant products are automatically created.
         </p>
       )}
 
       <div className="search-bar">
         <div style={{ position: 'relative', flex: 1 }}>
           <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-light)', pointerEvents: 'none' }} />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name, tags, barcode or category…" style={{ paddingLeft: 36 }} />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={isParentsTab ? 'Search parent products by name, category, barcode…' : 'Search all products by name, tags, barcode or category…'}
+            style={{ paddingLeft: 36 }}
+          />
         </div>
       </div>
 
@@ -598,15 +692,16 @@ export default function Products({ mode = 'all' }) {
               )}
               <th style={{ width: 44, textAlign: 'center' }}>#</th>
               <th>Name</th>
+              {!isParentsTab && <th>Type</th>}
               <th>Category</th>
-              <th>Tags</th>
+              <th>{isParentsTab ? 'Variants' : 'Tags / Variant'}</th>
               <th style={{ textAlign: 'right' }}>Cost Price (CP)</th>
               <th style={{ textAlign: 'right' }}>Expenses (CPE)</th>
               <th style={{ textAlign: 'right' }}>Total Cost</th>
               <th style={{ textAlign: 'right' }}>Selling Price (SP)</th>
               <th style={{ textAlign: 'right' }}>Profit (P)</th>
               <th>Barcode</th>
-              <th style={{ textAlign: 'center' }}>Stock</th>
+              <th style={{ textAlign: 'center' }}>{isParentsTab ? 'Total Stock' : 'Stock'}</th>
               {canEdit && <th>Actions</th>}
             </tr>
           </thead>
@@ -620,24 +715,52 @@ export default function Products({ mode = 'all' }) {
               const cpe = p.costPriceExpenses ?? 0
               const totalCost = cp + cpe
               const profit = (p.price ?? 0) - totalCost
+              const isParent = isParentProduct(p)
+              const variantCount = (p.variants || []).length
+              const totalStock = isParentsTab && variantCount > 0
+                ? (p.variants || []).reduce((sum, v) => sum + (v.inventory?.quantity ?? 0), 0)
+                : (p.inventory?.quantity ?? 0)
+              const variantNames = (p.variants || []).map((v) => parseVariantProductName(v.name).variantLabel || v.variant || v.name).join(', ')
+
               return (
                 <tr key={p.id}>
                   {canEdit && (
                     <TableSelectCell checked={selectedIds.includes(p.id)} onChange={(c) => toggle(p.id, c)} />
                   )}
                   <TableNumberCell index={idx} />
-                  <td style={{ fontWeight: 600 }}>{productDisplayName(p)}</td>
+                  <td style={{ fontWeight: 600 }}>{isParentsTab ? p.name : productDisplayName(p)}</td>
+                  {!isParentsTab && (
+                    <td>
+                      {isParent ? (
+                        <span className="badge badge-primary" style={{ fontSize: 11, padding: '2px 7px' }}>Parent</span>
+                      ) : (
+                        <span className="badge badge-secondary" style={{ fontSize: 11, padding: '2px 7px' }}>Variant</span>
+                      )}
+                    </td>
+                  )}
                   <td><span className="badge badge-info">{p.category}</span></td>
-                  <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 180 }}>
-                    {(p.tags || []).length === 0
-                      ? '—'
-                      : (p.tags || [])
-                          .map((t) =>
-                            t.quantity != null && Number.isFinite(Number(t.quantity))
-                              ? `${t.name} (${t.quantity})`
-                              : t.name
-                          )
-                          .join(', ')}
+                  <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 200 }}>
+                    {isParentsTab ? (
+                      variantCount > 0 ? (
+                        <span className="badge badge-info" title={variantNames} style={{ cursor: 'help' }}>
+                          {variantCount} variant{variantCount > 1 ? 's' : ''}
+                        </span>
+                      ) : (p.tags || []).length > 0 ? (
+                        <span className="badge badge-info">
+                          {p.tags.length} variant{p.tags.length > 1 ? 's' : ''}
+                        </span>
+                      ) : (
+                        <span className="badge badge-neutral" style={{ opacity: 0.7 }}>Single</span>
+                      )
+                    ) : (
+                      !isParent ? (
+                        <span style={{ fontWeight: 500 }}>{parseVariantProductName(p.name).variantLabel || p.variant || '—'}</span>
+                      ) : (p.tags || []).length === 0 ? (
+                        '—'
+                      ) : (
+                        (p.tags || []).map((t) => (t.quantity != null && Number.isFinite(Number(t.quantity)) ? `${t.name} (${t.quantity})` : t.name)).join(', ')
+                      )
+                    )}
                   </td>
                   <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(cp)}</td>
                   <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(cpe)}</td>
@@ -655,8 +778,8 @@ export default function Products({ mode = 'all' }) {
                   </td>
                   <td style={{ fontFamily: 'monospace', fontSize: 12, color: 'var(--text-muted)' }}>{p.barcode || '—'}</td>
                   <td style={{ textAlign: 'center' }}>
-                    <span className={`badge ${(p.inventory?.quantity ?? 0) <= (p.inventory?.lowStockAlert ?? 10) ? 'badge-warning' : 'badge-success'}`}>
-                      {p.inventory?.quantity ?? 0}
+                    <span className={`badge ${totalStock <= (p.inventory?.lowStockAlert ?? 10) ? 'badge-warning' : 'badge-success'}`}>
+                      {totalStock} {isParentsTab && variantCount > 0 ? 'total' : ''}
                     </span>
                   </td>
                   {canEdit && (
@@ -676,10 +799,46 @@ export default function Products({ mode = 'all' }) {
 
       {modal && (
         <Modal
-          title={editId ? 'Edit Product' : 'Add Product'}
+          title={
+            editId
+              ? (editingProduct && !isParentProduct(editingProduct)
+                  ? `Edit Variant: ${editingProduct?.name || form.name}`
+                  : `Edit Parent Product: ${editingProduct?.name || form.name}`)
+              : 'Add Product'
+          }
           onClose={() => setModal(false)}
           footer={<><button className="btn btn-outline" onClick={() => setModal(false)} disabled={saving}>Cancel</button><SaveBtn loading={saving} onClick={save}>Save Product</SaveBtn></>}
         >
+          {editId && editingProduct && isParentProduct(editingProduct) && (
+            <div style={{
+              background: 'rgba(0, 102, 204, 0.08)',
+              border: '1px solid rgba(0, 102, 204, 0.25)',
+              borderRadius: 8,
+              padding: '10px 14px',
+              marginBottom: 16,
+              fontSize: 13,
+              color: 'var(--text)',
+              lineHeight: 1.4,
+            }}>
+              <strong>Parent Product:</strong> Saving changes to category, cost price, expenses, selling price, or description will <strong>automatically cascade to all child variant products</strong>.
+            </div>
+          )}
+
+          {editId && editingProduct && !isParentProduct(editingProduct) && (
+            <div style={{
+              background: 'rgba(128, 90, 213, 0.08)',
+              border: '1px solid rgba(128, 90, 213, 0.3)',
+              borderRadius: 8,
+              padding: '10px 14px',
+              marginBottom: 16,
+              fontSize: 13,
+              color: 'var(--text)',
+              lineHeight: 1.4,
+            }}>
+              <strong>Variant Product:</strong> Editing this variant affects <strong>only this product</strong>. Sibling variants and the parent product will remain unchanged.
+            </div>
+          )}
+
           <div className="form-row">
             <div className="form-group"><label>Name *</label><input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="Product name" autoFocus /></div>
             <div className="form-group"><label>Category *</label><input value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))} placeholder="e.g. Apparel" /></div>
@@ -751,82 +910,84 @@ export default function Products({ mode = 'all' }) {
           <div className="form-row">
             <div className="form-group"><label>Description</label><input value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} placeholder="Optional description" /></div>
           </div>
-          <div className="form-group">
-            <label>Tags</label>
-            <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 8px', lineHeight: 1.4 }}>
-              Type a variant, then <strong>comma</strong>—it becomes a chip. Each chip becomes its own product
-              (e.g. <code style={{ fontSize: 11 }}>Jeans (Black)</code>). On edit, new chips create missing
-              variants; duplicates are skipped.
-            </p>
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                gap: 8,
-                minHeight: 44,
-                padding: '8px 10px',
-                border: '1px solid var(--border)',
-                borderRadius: 10,
-                background: 'var(--bg-card, #fff)',
-              }}
-            >
-              {(form.tagChips || []).map((c, idx) => (
-                <span
-                  key={`${c.name}-${idx}`}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '4px 8px',
-                    borderRadius: 999,
-                    background: 'var(--primary-light, rgba(0,100,160,0.12))',
-                    border: '1px solid var(--border)',
-                    fontSize: 13,
-                    maxWidth: '100%',
-                  }}
-                >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 140 }}>
-                    {c.name}
-                  </span>
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    style={{ padding: 2 }}
-                    aria-label={`Remove tag ${c.name}`}
-                    onClick={() => removeTagChip(idx)}
-                  >
-                    <X size={12} strokeWidth={2.5} />
-                  </button>
-                </span>
-              ))}
-              <input
-                type="text"
-                value={form.tagDraft ?? ''}
-                onChange={(e) => handleTagDraftChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key !== 'Backspace') return
-                  if ((form.tagDraft || '').length) return
-                  e.preventDefault()
-                  setForm((f) => ({
-                    ...f,
-                    tagChips: (f.tagChips || []).slice(0, -1),
-                  }))
-                }}
-                placeholder={
-                  form.tagChips?.length ? 'Another variant…' : 'Black, Blue, White…'
-                }
+          {(!editId || (editingProduct && isParentProduct(editingProduct))) && (
+            <div className="form-group">
+              <label>Variants / Tags</label>
+              <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 8px', lineHeight: 1.4 }}>
+                {editId
+                  ? 'Each chip represents a child variant product. Adding a new tag creates the variant; removing a tag removes that variant.'
+                  : 'Type a variant, then comma—it becomes a chip. Each chip creates a variant product linked to this parent (e.g. Jeans (Black)).'}
+              </p>
+              <div
                 style={{
-                  flex: '1 0 140px',
-                  minWidth: 120,
-                  border: 'none',
-                  outline: 'none',
-                  background: 'transparent',
-                  fontSize: 14,
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: 8,
+                  minHeight: 44,
+                  padding: '8px 10px',
+                  border: '1px solid var(--border)',
+                  borderRadius: 10,
+                  background: 'var(--bg-card, #fff)',
                 }}
-              />
+              >
+                {(form.tagChips || []).map((c, idx) => (
+                  <span
+                    key={`${c.name}-${idx}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '4px 8px',
+                      borderRadius: 999,
+                      background: 'var(--primary-light, rgba(0,100,160,0.12))',
+                      border: '1px solid var(--border)',
+                      fontSize: 13,
+                      maxWidth: '100%',
+                    }}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 140 }}>
+                      {c.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      style={{ padding: 2 }}
+                      aria-label={`Remove tag ${c.name}`}
+                      onClick={() => removeTagChip(idx)}
+                    >
+                      <X size={12} strokeWidth={2.5} />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
+                  value={form.tagDraft ?? ''}
+                  onChange={(e) => handleTagDraftChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Backspace') return
+                    if ((form.tagDraft || '').length) return
+                    e.preventDefault()
+                    setForm((f) => ({
+                      ...f,
+                      tagChips: (f.tagChips || []).slice(0, -1),
+                    }))
+                  }}
+                  placeholder={
+                    form.tagChips?.length ? 'Another variant…' : 'Black, Blue, White…'
+                  }
+                  style={{
+                    flex: '1 0 140px',
+                    minWidth: 120,
+                    border: 'none',
+                    outline: 'none',
+                    background: 'transparent',
+                    fontSize: 14,
+                  }}
+                />
+              </div>
             </div>
-          </div>
+          )}
           {saveError && <div className="error-message">{saveError}</div>}
         </Modal>
       )}

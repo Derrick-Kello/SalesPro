@@ -10,6 +10,9 @@ export default defineConfig({
       new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
     ),
   },
+  css: {
+    postcss: {},
+  },
   plugins: [
     react(),
     VitePWA({

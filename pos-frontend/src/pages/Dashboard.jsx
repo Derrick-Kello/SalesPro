@@ -27,6 +27,7 @@ import {
   Truck, DollarSign, PlusCircle, Tag, FileText, TrendingUp,
   AlertTriangle, Warehouse, List, Printer, GitBranch, ArrowRightLeft,
   ShoppingCart, Settings as SettingsIcon, ClipboardList, History, PackagePlus,
+  Layers,
 } from 'lucide-react'
 
 const SIDEBAR = [
@@ -34,6 +35,7 @@ const SIDEBAR = [
   {
     label: 'Products', icon: Package2, perm: 'products.view',
     children: [
+      { key: 'products-parents',    label: 'Parent Products', icon: Layers },
       { key: 'products-all',        label: 'All Products',   icon: List },
       { key: 'products-create',     label: 'Create Product', icon: PlusCircle, perm: 'products.create' },
       { key: 'products-labels',     label: 'Print Labels',   icon: Printer },
@@ -103,6 +105,7 @@ const REPORT_MAP = {
 // component, so those are handled specially below.
 const TAB_COMPONENTS = {
   'overview':            () => <Overview />,
+  'products-parents':    () => <Products mode="parents" />,
   'products-all':        () => <Products mode="all" />,
   'products-create':     () => <Products mode="create" />,
   'products-labels':     () => <Products mode="labels" />,

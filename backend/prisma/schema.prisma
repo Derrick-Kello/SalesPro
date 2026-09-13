@@ -203,6 +203,12 @@ model Product {
   updatedAt   DateTime @updatedAt
   createdById Int?
 
+  parentId    Int?
+  isParent    Boolean  @default(false)
+
+  parent      Product?  @relation("ProductVariants", fields: [parentId], references: [id], onDelete: Cascade)
+  variants    Product[] @relation("ProductVariants")
+
   inventory          Inventory?
   branchInventory    BranchInventory[]
   warehouseInventory WarehouseInventory[]
@@ -213,6 +219,7 @@ model Product {
   productTags        ProductTag[]
   createdBy          User?             @relation("ProductCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
+  @@index([parentId])
   @@map("products")
 }
 
