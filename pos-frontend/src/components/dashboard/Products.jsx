@@ -131,10 +131,29 @@ const EMPTY = {
 
 export function isParentProduct(p) {
   if (!p) return false
-  if (p.isParent) return true
   if (p.parentId != null) return false
   const { variantLabel } = parseVariantProductName(p.name)
-  return !variantLabel
+  if (variantLabel) return false
+  return Boolean(p.isParent) || true
+}
+
+export function hasVariants(p, allProds = []) {
+  if (!p) return false
+  if (Array.isArray(p.variants) && p.variants.length > 0) return true
+  if (Array.isArray(p.tags) && p.tags.length > 0) return true
+  if (allProds.some((other) => other.parentId === p.id)) return true
+  const pName = (p.name || '').trim().toLowerCase()
+  if (
+    pName &&
+    allProds.some((other) => {
+      if (other.id === p.id) return false
+      const { base, variantLabel } = parseVariantProductName(other.name)
+      return variantLabel && base.toLowerCase() === pName
+    })
+  ) {
+    return true
+  }
+  return false
 }
 
 export default function Products({ mode = 'parents' }) {
@@ -348,7 +367,7 @@ export default function Products({ mode = 'parents' }) {
       head: [
         isParents
           ? ['#', 'Name', 'Category', 'Variants', 'Cost Price (CP)', 'Expenses (CPE)', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Total Stock']
-          : ['#', 'Name', 'Type', 'Category', 'Tags / Variant', 'Cost Price (CP)', 'Expenses (CPE)', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Stock']
+          : ['#', 'Name', 'Type', 'Category', 'Variant', 'Cost Price (CP)', 'Expenses (CPE)', 'Total Cost', 'Selling Price (SP)', 'Profit (P)', 'Barcode', 'Stock']
       ],
       body: filtered.map((p) => {
         const cp = p.costPrice ?? 0
@@ -379,7 +398,7 @@ export default function Products({ mode = 'parents' }) {
           : (p.tags || []).map((t) => t.name).join(', ') || '—'
 
         return [
-          p.id, productDisplayName(p), isParent ? 'Parent' : 'Variant', p.category, tagStr,
+          p.id, productDisplayName(p), isParent ? 'Single' : 'Variant', p.category, tagStr,
           fmt(cp), fmt(cpe), fmt(totalCost), fmt(p.price), fmt(profit),
           p.barcode || '—', p.inventory?.quantity ?? 0,
         ]
@@ -426,7 +445,7 @@ export default function Products({ mode = 'parents' }) {
       return {
         ID: p.id,
         Name: productDisplayName(p),
-        Type: isParent ? 'Parent' : 'Variant',
+        Type: isParent ? 'Single' : 'Variant',
         Category: p.category,
         VariantLabel: !isParent ? (parseVariantProductName(p.name).variantLabel || p.variant || '') : '',
         Tags: (p.tags || []).map((t) => t.name).join(', '),
@@ -551,7 +570,11 @@ export default function Products({ mode = 'parents' }) {
   }
 
   const parentProducts = products.filter(isParentProduct)
-  const allProducts = products
+  const allProducts = products.filter((p) => {
+    const isParent = isParentProduct(p)
+    if (!isParent) return true
+    return !hasVariants(p, products)
+  })
   const activeList = currentTab === 'parents' ? parentProducts : allProducts
 
   const filtered = activeList.filter((p) => {
@@ -691,18 +714,18 @@ export default function Products({ mode = 'parents' }) {
                 />
               )}
               <th style={{ width: 44, textAlign: 'center' }}>#</th>
-              <th>Name</th>
-              {!isParentsTab && <th>Type</th>}
-              <th>Category</th>
-              <th>{isParentsTab ? 'Variants' : 'Tags / Variant'}</th>
-              <th style={{ textAlign: 'right' }}>Cost Price (CP)</th>
-              <th style={{ textAlign: 'right' }}>Expenses (CPE)</th>
-              <th style={{ textAlign: 'right' }}>Total Cost</th>
-              <th style={{ textAlign: 'right' }}>Selling Price (SP)</th>
-              <th style={{ textAlign: 'right' }}>Profit (P)</th>
-              <th>Barcode</th>
-              <th style={{ textAlign: 'center' }}>{isParentsTab ? 'Total Stock' : 'Stock'}</th>
-              {canEdit && <th>Actions</th>}
+              <th style={{ minWidth: 180 }}>Name</th>
+              {!isParentsTab && <th style={{ width: 80, whiteSpace: 'nowrap' }}>Type</th>}
+              <th style={{ whiteSpace: 'nowrap' }}>Category</th>
+              <th style={{ whiteSpace: 'nowrap' }}>{isParentsTab ? 'Variants' : 'Variant'}</th>
+              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Cost Price (CP)</th>
+              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Expenses (CPE)</th>
+              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Total Cost</th>
+              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Selling Price (SP)</th>
+              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Profit (P)</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Barcode</th>
+              <th style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>{isParentsTab ? 'Total Stock' : 'Stock'}</th>
+              {canEdit && <th style={{ whiteSpace: 'nowrap' }}>Actions</th>}
             </tr>
           </thead>
           <tbody>
@@ -721,6 +744,7 @@ export default function Products({ mode = 'parents' }) {
                 ? (p.variants || []).reduce((sum, v) => sum + (v.inventory?.quantity ?? 0), 0)
                 : (p.inventory?.quantity ?? 0)
               const variantNames = (p.variants || []).map((v) => parseVariantProductName(v.name).variantLabel || v.variant || v.name).join(', ')
+              const displayName = isParentsTab ? p.name : productDisplayName(p)
 
               return (
                 <tr key={p.id}>
@@ -728,18 +752,32 @@ export default function Products({ mode = 'parents' }) {
                     <TableSelectCell checked={selectedIds.includes(p.id)} onChange={(c) => toggle(p.id, c)} />
                   )}
                   <TableNumberCell index={idx} />
-                  <td style={{ fontWeight: 600 }}>{isParentsTab ? p.name : productDisplayName(p)}</td>
+                  <td style={{ minWidth: 180, maxWidth: 280 }}>
+                    <div
+                      title={displayName}
+                      style={{
+                        fontWeight: 600,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {displayName}
+                    </div>
+                  </td>
                   {!isParentsTab && (
-                    <td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
                       {isParent ? (
-                        <span className="badge badge-primary" style={{ fontSize: 11, padding: '2px 7px' }}>Parent</span>
+                        <span className="badge badge-primary" style={{ fontSize: 11, padding: '2px 7px', whiteSpace: 'nowrap' }}>Single</span>
                       ) : (
-                        <span className="badge badge-secondary" style={{ fontSize: 11, padding: '2px 7px' }}>Variant</span>
+                        <span className="badge badge-secondary" style={{ fontSize: 11, padding: '2px 7px', whiteSpace: 'nowrap' }}>Variant</span>
                       )}
                     </td>
                   )}
-                  <td><span className="badge badge-info">{p.category}</span></td>
-                  <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 200 }}>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <span className="badge badge-info">{p.category}</span>
+                  </td>
+                  <td style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {isParentsTab ? (
                       variantCount > 0 ? (
                         <span className="badge badge-info" title={variantNames} style={{ cursor: 'help' }}>
@@ -754,36 +792,37 @@ export default function Products({ mode = 'parents' }) {
                       )
                     ) : (
                       !isParent ? (
-                        <span style={{ fontWeight: 500 }}>{parseVariantProductName(p.name).variantLabel || p.variant || '—'}</span>
-                      ) : (p.tags || []).length === 0 ? (
-                        '—'
+                        <span className="badge badge-neutral" style={{ fontWeight: 600 }}>
+                          {parseVariantProductName(p.name).variantLabel || p.variant || '—'}
+                        </span>
                       ) : (
-                        (p.tags || []).map((t) => (t.quantity != null && Number.isFinite(Number(t.quantity)) ? `${t.name} (${t.quantity})` : t.name)).join(', ')
+                        <span style={{ color: 'var(--text-muted)' }}>—</span>
                       )
                     )}
                   </td>
-                  <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(cp)}</td>
-                  <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(cpe)}</td>
-                  <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(totalCost)}</td>
-                  <td style={{ textAlign: 'right', fontWeight: 700 }}>{fmt(p.price)}</td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td style={{ textAlign: 'right', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmt(cp)}</td>
+                  <td style={{ textAlign: 'right', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmt(cpe)}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}>{fmt(totalCost)}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{fmt(p.price)}</td>
+                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <span
                       style={{
                         fontWeight: 700,
                         color: profit >= 0 ? 'var(--success)' : 'var(--danger)',
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       {fmt(profit)}
                     </span>
                   </td>
-                  <td style={{ fontFamily: 'monospace', fontSize: 12, color: 'var(--text-muted)' }}>{p.barcode || '—'}</td>
-                  <td style={{ textAlign: 'center' }}>
+                  <td style={{ fontFamily: 'monospace', fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{p.barcode || '—'}</td>
+                  <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
                     <span className={`badge ${totalStock <= (p.inventory?.lowStockAlert ?? 10) ? 'badge-warning' : 'badge-success'}`}>
                       {totalStock} {isParentsTab && variantCount > 0 ? 'total' : ''}
                     </span>
                   </td>
                   {canEdit && (
-                    <td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
                       <div className="action-group">
                         <button className="icon-btn primary" title="Edit" onClick={() => openEdit(p)}><Pencil size={13} strokeWidth={2} /></button>
                         <button className="icon-btn danger" title="Delete" onClick={() => remove(p.id)}><Trash2 size={13} strokeWidth={2} /></button>

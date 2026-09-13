@@ -6,6 +6,10 @@ export function productDisplayName(p) {
   if (!p) return ''
   const base = (p.name || '').trim()
   const v = p.variant
-  if (v && String(v).trim() && v !== 'Standard') return `${base} (${v})`
+  if (v && String(v).trim() && v !== 'Standard') {
+    const vTrim = String(v).trim()
+    if (base.toLowerCase().endsWith(`(${vTrim.toLowerCase()})`)) return base
+    return `${base} (${vTrim})`
+  }
   return base
 }

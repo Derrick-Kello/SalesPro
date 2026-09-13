@@ -824,6 +824,7 @@ body {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.4px;
+  white-space: nowrap;
 }
 
 .badge-success { background: var(--success-light); color: #166534; }
@@ -1652,6 +1653,7 @@ body {
   display: flex;
   gap: 6px;
   align-items: center;
+  flex-wrap: nowrap;
 }
 
 .icon-btn {
