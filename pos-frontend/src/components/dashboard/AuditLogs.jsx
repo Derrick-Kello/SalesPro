@@ -137,7 +137,6 @@ export default function AuditLogs() {
 
   function exportCSV() {
     if (!logs.length) return
-    const headers = ['ID', 'Timestamp', 'Employee', 'Role', 'Action', 'Entity', 'Entity ID', 'Branch', 'IP Address', 'Details']
     const headers = ['ID', 'Timestamp', 'Employee', 'Role', 'Action', 'Entity', 'Entity ID', 'Branch', 'Details']
     const rows = logs.map(l => [
       l.id,
@@ -148,7 +147,6 @@ export default function AuditLogs() {
       l.entity || '',
       l.entityId || '',
       l.branch?.name || '',
-      l.ipAddress || '',
       `"${(l.details || '').replace(/"/g, '""')}"`,
     ])
 
@@ -325,11 +323,9 @@ export default function AuditLogs() {
             </tr>
           </thead>
           <tbody>
-            {tableLoading && <LoadingRow cols={9} />}
             {tableLoading && <LoadingRow cols={8} />}
             {!tableLoading && logs.length === 0 && (
               <tr>
-                <td colSpan={9} style={{ textAlign: 'center', padding: '36px 0', color: 'var(--text-muted)' }}>
                 <td colSpan={8} style={{ textAlign: 'center', padding: '36px 0', color: 'var(--text-muted)' }}>
                   No audit log entries matching your criteria.
                 </td>
@@ -367,9 +363,6 @@ export default function AuditLogs() {
                 </td>
                 <td style={{ fontSize: 12, maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={log.details || ''}>
                   {formatDetailsSnippet(log.details)}
-                </td>
-                <td style={{ fontFamily: 'monospace', fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                  {log.ipAddress || '—'}
                 </td>
                 <td style={{ textAlign: 'center' }}>
                   <button className="icon-btn primary" title="View Full Details" onClick={() => setActiveLog(log)}>
@@ -435,10 +428,6 @@ export default function AuditLogs() {
             <div>
               <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block' }}>Branch</span>
               <span>{activeLog.branch?.name || 'All / General'}</span>
-            </div>
-            <div>
-              <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block' }}>IP Address</span>
-              <span style={{ fontFamily: 'monospace' }}>{activeLog.ipAddress || 'Not recorded'}</span>
             </div>
           </div>
 
