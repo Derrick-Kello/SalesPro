@@ -252,14 +252,14 @@ export default function Users() {
                       {roleName(u.role)}
                     </span>
                   </td>
-                  <td>
+                  <td style={{ maxWidth: 220 }}>
                     {userBranchesList.length > 0 ? (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                         {userBranchesList.map((bId) => (
                           <span
                             key={bId}
                             className="badge badge-info"
-                            style={{ fontSize: 11, padding: '2px 7px', fontWeight: 500 }}
+                            style={{ fontSize: 11, padding: '2px 7px', fontWeight: 500, whiteSpace: 'nowrap' }}
                           >
                             {getBranchName(bId)}
                           </span>

@@ -831,6 +831,7 @@ body {
 .badge-danger  { background: var(--danger-light);  color: #991B1B; }
 .badge-warning { background: var(--warning-light); color: #92400E; }
 .badge-info    { background: var(--info-light);    color: #155E75; }
+.badge-purple  { background: #EDE9FE;             color: #5B21B6; }
 
 /* ————————————————————————————————
    SEARCH BAR

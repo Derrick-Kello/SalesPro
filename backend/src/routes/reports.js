@@ -283,6 +283,7 @@ router.get("/overview-stats", authenticate, (req, res) => {
 router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
+    const branchId = resolveBranchId(req);
 
     const saleBranch = resolveBranchWhere(req, "branchId");
     const expenseBranch = resolveBranchWhere(req, "branchId");

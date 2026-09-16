@@ -138,6 +138,7 @@ export default function AuditLogs() {
   function exportCSV() {
     if (!logs.length) return
     const headers = ['ID', 'Timestamp', 'Employee', 'Role', 'Action', 'Entity', 'Entity ID', 'Branch', 'IP Address', 'Details']
+    const headers = ['ID', 'Timestamp', 'Employee', 'Role', 'Action', 'Entity', 'Entity ID', 'Branch', 'Details']
     const rows = logs.map(l => [
       l.id,
       new Date(l.createdAt).toLocaleString(),
@@ -325,9 +326,11 @@ export default function AuditLogs() {
           </thead>
           <tbody>
             {tableLoading && <LoadingRow cols={9} />}
+            {tableLoading && <LoadingRow cols={8} />}
             {!tableLoading && logs.length === 0 && (
               <tr>
                 <td colSpan={9} style={{ textAlign: 'center', padding: '36px 0', color: 'var(--text-muted)' }}>
+                <td colSpan={8} style={{ textAlign: 'center', padding: '36px 0', color: 'var(--text-muted)' }}>
                   No audit log entries matching your criteria.
                 </td>
               </tr>
