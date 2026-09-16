@@ -1,80 +1,273 @@
-// User management - only admins can create, update, or deactivate users.
+// User management - admins and authorized branch managers can manage users.
 
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const prisma = require("../prisma/client");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
+const { getUserBranchIds } = require("../utils/branchScope");
+const { logAudit } = require("../utils/auditLogger");
 
 const router = express.Router();
 
 // All user management routes require authentication
 router.use(authenticate);
 
-// Get all users - managers and admins can see this
-router.get("/", authorize("ADMIN", "MANAGER"), async (req, res) => {
+// Get users - ADMIN sees all; BRANCH_MANAGER sees users in their supervised branches
+router.get("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.view"), async (req, res) => {
   try {
+    const where = {};
+    if (req.user.role !== "ADMIN") {
+      const allowedBranchIds = getUserBranchIds(req.user);
+      if (allowedBranchIds.length === 0) {
+        return res.json([]);
+      }
+      where.OR = [
+        { branchId: { in: allowedBranchIds } },
+        { branches: { some: { id: { in: allowedBranchIds } } } },
+      ];
+    }
+
     const users = await prisma.user.findMany({
-      select: { id: true, username: true, fullName: true, role: true, isActive: true, createdAt: true, branchId: true },
+      where,
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+        branchId: true,
+        branches: { select: { id: true, name: true } },
+      },
       orderBy: { createdAt: "desc" },
     });
-    res.json(users);
+
+    const enriched = users.map((u) => {
+      const bIds = (u.branches || []).map((b) => b.id);
+      if (u.branchId != null && !bIds.includes(u.branchId)) {
+        bIds.unshift(u.branchId);
+      }
+      return { ...u, branchIds: bIds };
+    });
+
+    res.json(enriched);
   } catch (err) {
+    console.error("[users.get]", err);
     res.status(500).json({ error: "Could not fetch users" });
   }
 });
 
-router.post("/", authorize("ADMIN"), checkPermission("users.create"), async (req, res) => {
-  const { username, password, fullName, role, branchId } = req.body;
+// Create user - supports multi-branch assignment
+router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.create"), async (req, res) => {
+  const { username, password, fullName, role, branchId, branchIds } = req.body;
 
   if (!username || !password || !fullName) {
     return res.status(400).json({ error: "Username, password, and full name are required" });
   }
 
+  // Parse and normalize assigned branch IDs
+  let targetBranchIds = [];
+  if (Array.isArray(branchIds)) {
+    targetBranchIds = branchIds.map((id) => parseInt(id, 10)).filter((n) => !Number.isNaN(n));
+  } else if (branchId != null && String(branchId).trim() !== "") {
+    const b = parseInt(branchId, 10);
+    if (!Number.isNaN(b)) targetBranchIds = [b];
+  }
+
+  // Branch Manager security guards
+  if (req.user.role === "BRANCH_MANAGER") {
+    if (role === "ADMIN") {
+      return res.status(403).json({ error: "Branch managers cannot create administrator accounts" });
+    }
+    const myBranches = getUserBranchIds(req.user);
+    if (targetBranchIds.length === 0) {
+      return res.status(400).json({ error: "You must assign the user to at least one of your supervised branches" });
+    }
+    const hasUnauthorizedBranch = targetBranchIds.some((id) => !myBranches.includes(id));
+    if (hasUnauthorizedBranch) {
+      return res.status(403).json({ error: "You can only assign users to branches you supervise" });
+    }
+  }
+
   try {
     const hashed = await bcrypt.hash(password, 10);
+    const primaryBranchId = targetBranchIds[0] ?? (branchId ? parseInt(branchId, 10) : null);
+
     const user = await prisma.user.create({
-      data: { username, password: hashed, fullName, role: role || "CASHIER", branchId: branchId ? parseInt(branchId) : null },
-      select: { id: true, username: true, fullName: true, role: true, branchId: true },
+      data: {
+        username,
+        password: hashed,
+        fullName,
+        role: role || "CASHIER",
+        branchId: primaryBranchId,
+        branches: targetBranchIds.length > 0 ? { connect: targetBranchIds.map((id) => ({ id })) } : undefined,
+      },
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        role: true,
+        branchId: true,
+        branches: { select: { id: true, name: true } },
+      },
     });
+
+    logAudit(req, {
+      action: "CREATE_USER",
+      entity: "User",
+      entityId: user.id,
+      details: {
+        username: user.username,
+        fullName: user.fullName,
+        role: user.role,
+        branchIds: targetBranchIds,
+      },
+      branchId: primaryBranchId,
+    });
+
     res.status(201).json(user);
   } catch (err) {
     if (err.code === "P2002") {
       return res.status(409).json({ error: "Username already exists" });
     }
+    console.error("[users.create]", err);
     res.status(500).json({ error: "Could not create user" });
   }
 });
 
-router.put("/:id", authorize("ADMIN"), checkPermission("users.edit"), async (req, res) => {
-  const { fullName, role, password, isActive, branchId } = req.body;
-  const id = parseInt(req.params.id);
+// Update user
+router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.edit"), async (req, res) => {
+  const { fullName, role, password, isActive, branchId, branchIds } = req.body;
+  const id = parseInt(req.params.id, 10);
 
   try {
+    const existing = await prisma.user.findUnique({
+      where: { id },
+      include: { branches: { select: { id: true } } },
+    });
+    if (!existing) return res.status(404).json({ error: "User not found" });
+
+    // Branch manager restrictions
+    if (req.user.role === "BRANCH_MANAGER") {
+      if (existing.role === "ADMIN") {
+        return res.status(403).json({ error: "Branch managers cannot modify administrator accounts" });
+      }
+      if (role === "ADMIN") {
+        return res.status(403).json({ error: "Branch managers cannot promote users to administrator" });
+      }
+      const myBranches = getUserBranchIds(req.user);
+      const existingBranchIds = (existing.branches || []).map((b) => b.id);
+      if (existing.branchId) existingBranchIds.push(existing.branchId);
+
+      const belongsToMyBranch = existingBranchIds.some((bId) => myBranches.includes(bId));
+      if (!belongsToMyBranch && req.user.id !== existing.id) {
+        return res.status(403).json({ error: "You cannot modify a user outside of your supervised branches" });
+      }
+
+      if (branchIds !== undefined || branchId !== undefined) {
+        const checkIds = Array.isArray(branchIds) ? branchIds.map(Number) : (branchId ? [Number(branchId)] : []);
+        if (checkIds.some((bId) => !myBranches.includes(bId))) {
+          return res.status(403).json({ error: "You can only assign users to branches you supervise" });
+        }
+      }
+    }
+
     const data = {};
     if (fullName) data.fullName = fullName;
     if (role) data.role = role;
     if (isActive !== undefined) data.isActive = isActive;
     if (password) data.password = await bcrypt.hash(password, 10);
-    if (branchId !== undefined) data.branchId = branchId ? parseInt(branchId) : null;
+
+    if (branchIds !== undefined) {
+      const cleanIds = Array.isArray(branchIds)
+        ? branchIds.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n))
+        : [];
+      data.branchId = cleanIds[0] ?? null;
+      data.branches = {
+        set: cleanIds.map((id) => ({ id })),
+      };
+    } else if (branchId !== undefined) {
+      const b = branchId ? parseInt(branchId, 10) : null;
+      data.branchId = b;
+      if (b) {
+        data.branches = { set: [{ id: b }] };
+      } else {
+        data.branches = { set: [] };
+      }
+    }
 
     const user = await prisma.user.update({
       where: { id },
       data,
-      select: { id: true, username: true, fullName: true, role: true, isActive: true, branchId: true },
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+        branchId: true,
+        branches: { select: { id: true, name: true } },
+      },
     });
+
+    logAudit(req, {
+      action: "UPDATE_USER",
+      entity: "User",
+      entityId: user.id,
+      details: {
+        username: user.username,
+        fullName: user.fullName,
+        role: user.role,
+        isActive: user.isActive,
+        branchId: user.branchId,
+      },
+      branchId: user.branchId,
+    });
+
     res.json(user);
   } catch (err) {
+    console.error("[users.update]", err);
     res.status(500).json({ error: "Could not update user" });
   }
 });
 
-// Deactivate a user instead of deleting them - keeps the history intact
-router.delete("/:id", authorize("ADMIN"), checkPermission("users.deactivate"), async (req, res) => {
-  const id = parseInt(req.params.id);
+// Deactivate a user
+router.delete("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.deactivate"), async (req, res) => {
+  const id = parseInt(req.params.id, 10);
   try {
+    const existing = await prisma.user.findUnique({
+      where: { id },
+      include: { branches: { select: { id: true } } },
+    });
+    if (!existing) return res.status(404).json({ error: "User not found" });
+
+    if (req.user.role === "BRANCH_MANAGER") {
+      if (existing.role === "ADMIN") {
+        return res.status(403).json({ error: "Branch managers cannot deactivate administrator accounts" });
+      }
+      const myBranches = getUserBranchIds(req.user);
+      const existingBranchIds = (existing.branches || []).map((b) => b.id);
+      if (existing.branchId) existingBranchIds.push(existing.branchId);
+
+      const belongsToMyBranch = existingBranchIds.some((bId) => myBranches.includes(bId));
+      if (!belongsToMyBranch) {
+        return res.status(403).json({ error: "You cannot deactivate a user outside of your supervised branches" });
+      }
+    }
+
     await prisma.user.update({ where: { id }, data: { isActive: false } });
+
+    logAudit(req, {
+      action: "DEACTIVATE_USER",
+      entity: "User",
+      entityId: id,
+      details: `User ${existing.fullName} (${existing.username}) deactivated`,
+      branchId: existing.branchId,
+    });
+
     res.json({ message: "User deactivated" });
   } catch (err) {
+    console.error("[users.deactivate]", err);
     res.status(500).json({ error: "Could not deactivate user" });
   }
 });

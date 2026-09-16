@@ -1,7 +1,8 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
-const { resolveBranchId } = require("../utils/branchScope");
+const { resolveBranchWhere, getUserBranchIds } = require("../utils/branchScope");
+const { logAudit } = require("../utils/auditLogger");
 
 const router = express.Router();
 router.use(authenticate);
@@ -11,14 +12,22 @@ router.get("/categories", async (req, res) => {
   try {
     const cats = await prisma.expenseCategory.findMany({ orderBy: { name: "asc" } });
     res.json(cats);
-  } catch { res.status(500).json({ error: "Could not fetch categories" }); }
+  } catch {
+    res.status(500).json({ error: "Could not fetch categories" });
+  }
 });
 
-router.post("/categories", authorize("ADMIN", "MANAGER"), checkPermission("expense_categories.manage"), async (req, res) => {
+router.post("/categories", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("expense_categories.manage"), async (req, res) => {
   const { name } = req.body;
   if (!name) return res.status(400).json({ error: "Name is required" });
   try {
     const cat = await prisma.expenseCategory.create({ data: { name, createdById: req.user.id } });
+    logAudit(req, {
+      action: "CREATE_EXPENSE_CATEGORY",
+      entity: "ExpenseCategory",
+      entityId: cat.id,
+      details: { name: cat.name },
+    });
     res.status(201).json(cat);
   } catch (err) {
     if (err.code === "P2002") return res.status(409).json({ error: "Category already exists" });
@@ -26,13 +35,20 @@ router.post("/categories", authorize("ADMIN", "MANAGER"), checkPermission("expen
   }
 });
 
-router.put("/categories/:id", authorize("ADMIN"), checkPermission("expense_categories.manage"), async (req, res) => {
+router.put("/categories/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("expense_categories.manage"), async (req, res) => {
   const { name } = req.body;
+  const id = parseInt(req.params.id, 10);
   if (!name) return res.status(400).json({ error: "Name is required" });
   try {
     const cat = await prisma.expenseCategory.update({
-      where: { id: parseInt(req.params.id) },
+      where: { id },
       data: { name },
+    });
+    logAudit(req, {
+      action: "UPDATE_EXPENSE_CATEGORY",
+      entity: "ExpenseCategory",
+      entityId: id,
+      details: { name: cat.name },
     });
     res.json(cat);
   } catch (err) {
@@ -41,25 +57,41 @@ router.put("/categories/:id", authorize("ADMIN"), checkPermission("expense_categ
   }
 });
 
-router.delete("/categories/:id", authorize("ADMIN"), async (req, res) => {
+router.delete("/categories/:id", authorize("ADMIN"), checkPermission("expense_categories.manage"), async (req, res) => {
+  const id = parseInt(req.params.id, 10);
   try {
-    await prisma.expenseCategory.delete({ where: { id: parseInt(req.params.id) } });
+    const existing = await prisma.expenseCategory.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: "Category not found" });
+
+    await prisma.expenseCategory.delete({ where: { id } });
+    logAudit(req, {
+      action: "DELETE_EXPENSE_CATEGORY",
+      entity: "ExpenseCategory",
+      entityId: id,
+      details: `Expense category ${id} (${existing.name}) deleted`,
+    });
     res.json({ message: "Category deleted" });
-  } catch { res.status(500).json({ error: "Could not delete category" }); }
+  } catch {
+    res.status(500).json({ error: "Could not delete category" });
+  }
 });
 
 // Expenses
 router.get("/", async (req, res) => {
   try {
     const { startDate, endDate, categoryId } = req.query;
-    const branchId = resolveBranchId(req);
     const where = {};
-    if (categoryId) where.categoryId = parseInt(categoryId);
-    if (branchId) where.branchId = branchId;
+    if (categoryId) where.categoryId = parseInt(categoryId, 10);
+    Object.assign(where, resolveBranchWhere(req, "branchId"));
+
     if (startDate || endDate) {
       where.date = {};
       if (startDate) where.date.gte = new Date(startDate);
-      if (endDate) { const e = new Date(endDate); e.setHours(23,59,59,999); where.date.lte = e; }
+      if (endDate) {
+        const e = new Date(endDate);
+        e.setHours(23, 59, 59, 999);
+        where.date.lte = e;
+      }
     }
     const expenses = await prisma.expense.findMany({
       where,
@@ -70,24 +102,30 @@ router.get("/", async (req, res) => {
       orderBy: { date: "desc" },
     });
     res.json(expenses);
-  } catch { res.status(500).json({ error: "Could not fetch expenses" }); }
+  } catch {
+    res.status(500).json({ error: "Could not fetch expenses" });
+  }
 });
 
-router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("expenses.create"), async (req, res) => {
+router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("expenses.create"), async (req, res) => {
   const { title, amount, categoryId, note, date, branchId: bodyBranchId } = req.body;
   if (!title || !amount || !categoryId) return res.status(400).json({ error: "Title, amount and category are required" });
 
-  // ADMIN can specify branchId in body; others use their own branchId
-  const branchId = req.user.role === "ADMIN"
-    ? (bodyBranchId ? parseInt(bodyBranchId) : (req.user.branchId ?? null))
-    : (req.user.branchId ?? null);
+  const userBranchIds = getUserBranchIds(req.user);
+  let branchId = req.user.branchId ?? (userBranchIds[0] || null);
+  if (bodyBranchId != null) {
+    const b = parseInt(bodyBranchId, 10);
+    if (!Number.isNaN(b) && (req.user.role === "ADMIN" || userBranchIds.includes(b))) {
+      branchId = b;
+    }
+  }
 
   try {
     const expense = await prisma.expense.create({
       data: {
         title,
         amount: parseFloat(amount),
-        categoryId: parseInt(categoryId),
+        categoryId: parseInt(categoryId, 10),
         note,
         date: date ? new Date(date) : new Date(),
         branchId,
@@ -98,19 +136,31 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("expenses.create
         branch: { select: { name: true } },
       },
     });
+
+    logAudit(req, {
+      action: "CREATE_EXPENSE",
+      entity: "Expense",
+      entityId: expense.id,
+      details: { title, amount: expense.amount, categoryId: expense.categoryId, branchId },
+      branchId,
+    });
+
     res.status(201).json(expense);
-  } catch { res.status(500).json({ error: "Could not create expense" }); }
+  } catch {
+    res.status(500).json({ error: "Could not create expense" });
+  }
 });
 
-router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("expenses.edit"), async (req, res) => {
+router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("expenses.edit"), async (req, res) => {
   const { title, amount, categoryId, note, date } = req.body;
+  const id = parseInt(req.params.id, 10);
   try {
     const expense = await prisma.expense.update({
-      where: { id: parseInt(req.params.id) },
+      where: { id },
       data: {
         title,
         amount: amount ? parseFloat(amount) : undefined,
-        categoryId: categoryId ? parseInt(categoryId) : undefined,
+        categoryId: categoryId ? parseInt(categoryId, 10) : undefined,
         note,
         date: date ? new Date(date) : undefined,
       },
@@ -119,15 +169,41 @@ router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("expenses.edit
         branch: { select: { name: true } },
       },
     });
+
+    logAudit(req, {
+      action: "UPDATE_EXPENSE",
+      entity: "Expense",
+      entityId: id,
+      details: { title: expense.title, amount: expense.amount, categoryId: expense.categoryId },
+      branchId: expense.branchId,
+    });
+
     res.json(expense);
-  } catch { res.status(500).json({ error: "Could not update expense" }); }
+  } catch {
+    res.status(500).json({ error: "Could not update expense" });
+  }
 });
 
-router.delete("/:id", authorize("ADMIN", "MANAGER"), checkPermission("expenses.delete"), async (req, res) => {
+router.delete("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("expenses.delete"), async (req, res) => {
+  const id = parseInt(req.params.id, 10);
   try {
-    await prisma.expense.delete({ where: { id: parseInt(req.params.id) } });
+    const existing = await prisma.expense.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: "Expense not found" });
+
+    await prisma.expense.delete({ where: { id } });
+
+    logAudit(req, {
+      action: "DELETE_EXPENSE",
+      entity: "Expense",
+      entityId: id,
+      details: `Expense #${id} (${existing.title || ""}) deleted (amount: ${existing.amount || 0})`,
+      branchId: existing.branchId,
+    });
+
     res.json({ message: "Expense deleted" });
-  } catch { res.status(500).json({ error: "Could not delete expense" }); }
+  } catch {
+    res.status(500).json({ error: "Could not delete expense" });
+  }
 });
 
 module.exports = router;

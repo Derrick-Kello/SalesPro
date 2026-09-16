@@ -2,11 +2,12 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const { authenticate, authorize } = require("../middleware/auth");
 const { PERMISSION_GROUPS, ALL_KEYS, ROLE_DEFAULTS } = require("../permissions");
+const { logAudit } = require("../utils/auditLogger");
 
 const router = express.Router();
 router.use(authenticate);
 
-const BUILT_IN_ROLES = ["ADMIN", "MANAGER", "CASHIER"];
+const BUILT_IN_ROLES = ["ADMIN", "BRANCH_MANAGER", "MANAGER", "CASHIER"];
 
 // ── Caching ──────────────────────────────────────────────────────────────────
 let permCache = null;
@@ -164,6 +165,11 @@ router.put("/permissions", authorize("ADMIN"), async (req, res) => {
       create: { key: `permissions.${role}`, value: JSON.stringify(clean), createdById: req.user.id },
     });
     invalidateCache();
+    logAudit(req, {
+      action: "UPDATE_ROLE_PERMISSIONS",
+      entity: "Settings",
+      details: `Updated permissions for role ${role}`,
+    });
     res.json({ message: "Permissions updated", role, permissions: clean });
   } catch (err) {
     console.error("[PUT /settings/permissions]", err.message);
@@ -194,6 +200,12 @@ router.put("/permissions/user/:id", authorize("ADMIN"), async (req, res) => {
       });
     }
     invalidateCache();
+    logAudit(req, {
+      action: "UPDATE_USER_PERMISSIONS",
+      entity: "Settings",
+      entityId: userId,
+      details: `Updated permission overrides for user #${userId}`,
+    });
     res.json({ message: "User permissions updated", userId, permissions: clean });
   } catch (err) {
     console.error("[PUT /settings/permissions/user/:id]", err.message);

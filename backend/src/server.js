@@ -22,6 +22,7 @@ const paystackRoutes = require("./routes/paystack");
 const purchaseRoutes = require("./routes/purchase");
 const tagRoutes = require("./routes/tags");
 const storefrontRoutes = require("./routes/storefront");
+const auditLogRoutes = require("./routes/auditLogs");
 
 const prisma = require("./prisma/client");
 
@@ -242,6 +243,46 @@ async function fixupDatabase() {
     } catch (e) {
       console.error("[startup] Parent/variant migration warning:", e.message);
     }
+
+    // Audit logs table and indexes
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id SERIAL PRIMARY KEY,
+        "userId" INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        "userName" TEXT NOT NULL,
+        "userRole" TEXT NOT NULL,
+        action TEXT NOT NULL,
+        entity TEXT NOT NULL,
+        "entityId" TEXT,
+        details TEXT,
+        "branchId" INTEGER REFERENCES branches(id) ON DELETE SET NULL,
+        "ipAddress" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `).catch(() => {});
+    await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "audit_logs_createdAt_idx" ON audit_logs("createdAt")`).catch(() => {});
+    await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "audit_logs_action_idx" ON audit_logs("action")`).catch(() => {});
+    await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "audit_logs_entity_idx" ON audit_logs("entity")`).catch(() => {});
+    await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "audit_logs_userId_idx" ON audit_logs("userId")`).catch(() => {});
+    await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "audit_logs_branchId_idx" ON audit_logs("branchId")`).catch(() => {});
+
+    // Multi-branch user assignment table (_UserBranches)
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "_UserBranches" (
+        "A" INTEGER NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+        "B" INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE
+      )
+    `).catch(() => {});
+    await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "_UserBranches_AB_unique" ON "_UserBranches"("A", "B")`).catch(() => {});
+    await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "_UserBranches_B_index" ON "_UserBranches"("B")`).catch(() => {});
+
+    // Backfill _UserBranches from existing users.branchId
+    await prisma.$executeRawUnsafe(`
+      INSERT INTO "_UserBranches" ("A", "B")
+      SELECT "branchId", "id" FROM users
+      WHERE "branchId" IS NOT NULL
+      ON CONFLICT DO NOTHING
+    `).catch(() => {});
   } catch (err) {
     console.error("[startup] DB fixup warning:", err.message);
   }
@@ -269,6 +310,7 @@ app.use("/api/purchase", purchaseRoutes);
 app.use("/api/settings", settingsRoutes);
 app.use("/api/payments/paystack", paystackRoutes);
 app.use("/api/storefront", storefrontRoutes);
+app.use("/api/audit-logs", auditLogRoutes);
 
 // Simple health check so you can confirm the server is running
 app.get("/api/health", (req, res) => {

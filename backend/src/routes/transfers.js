@@ -2,9 +2,10 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const transactionOptions = require("../prisma/transactionOptions");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
+const { logAudit } = require("../utils/auditLogger");
 
 const router = express.Router();
-router.use(authenticate, authorize("ADMIN", "MANAGER"));
+router.use(authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"));
 
 class ClientTransferError extends Error {
   constructor({ http = 400, message }) {
@@ -192,6 +193,21 @@ router.post("/", checkPermission("transfers.create"), async (req, res) => {
     );
 
     res.status(201).json(transfer);
+
+    logAudit(req, {
+      action: "CREATE_TRANSFER",
+      entity: "StockTransfer",
+      entityId: transfer.id,
+      details: {
+        productId: transfer.productId,
+        quantity: transfer.quantity,
+        fromBranchId: transfer.fromBranchId,
+        fromWarehouseId: transfer.fromWarehouseId,
+        toBranchId: transfer.toBranchId,
+        toWarehouseId: transfer.toWarehouseId,
+      },
+      branchId: transfer.toBranchId || transfer.fromBranchId || null,
+    });
   } catch (err) {
     if (err instanceof ClientTransferError) {
       return res.status(err.http ?? 400).json({ error: err.message });
@@ -244,6 +260,13 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
     );
 
     res.status(201).json({ created: transfers.length, transfers });
+
+    logAudit(req, {
+      action: "BULK_TRANSFER",
+      entity: "StockTransfer",
+      details: `Bulk transferred ${transfers.length} items from ${locations.fromBranchId || locations.fromWarehouseId} to ${locations.toBranchId || locations.toWarehouseId}`,
+      branchId: locations.toBranchId || locations.fromBranchId || null,
+    });
   } catch (err) {
     if (err instanceof ClientTransferError) {
       return res.status(err.http ?? 400).json({ error: err.message });
@@ -335,6 +358,14 @@ router.delete("/:id", authorize("ADMIN"), checkPermission("transfers.delete"), a
       },
       transactionOptions
     );
+
+    logAudit(req, {
+      action: "DELETE_TRANSFER",
+      entity: "StockTransfer",
+      entityId: transfer.id,
+      details: `Transfer #${transfer.id} (qty: ${transfer.quantity}) deleted and inventory reversed`,
+      branchId: transfer.toBranchId || transfer.fromBranchId || null,
+    });
 
     res.json({ message: "Transfer deleted and inventory reversed" });
   } catch (err) {

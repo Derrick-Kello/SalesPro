@@ -6,7 +6,8 @@ const prisma = require("../prisma/client");
 const transactionOptions = require("../prisma/transactionOptions");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { invalidate } = require("../cache");
-const { resolveBranchId } = require("../utils/branchScope");
+const { resolveBranchId, resolveBranchWhere, getUserBranchIds } = require("../utils/branchScope");
+const { logAudit } = require("../utils/auditLogger");
 const paystack = require("../lib/paystack");
 const {
   assertTagSellable,
@@ -101,12 +102,10 @@ router.use(authenticate);
 router.get("/", async (req, res) => {
   try {
     const { startDate, endDate, status, mine } = req.query;
-    const branchId = resolveBranchId(req);
-
     const where = {};
     if (status) where.status = status;
     if (mine === "true") where.userId = req.user.id;
-    if (branchId) where.branchId = branchId;
+    Object.assign(where, resolveBranchWhere(req, "branchId"));
 
     if (startDate || endDate) {
       where.createdAt = {};
@@ -269,13 +268,16 @@ router.post("/", async (req, res) => {
     return res.status(400).json({ error: "Payment method is required" });
   }
 
-  let branchId = req.user.branchId ?? null;
-  if (req.user.role === "ADMIN" && req.body.branchId != null) {
+  const userBranchIds = getUserBranchIds(req.user);
+  let branchId = req.user.branchId ?? (userBranchIds[0] || null);
+  if (req.body.branchId != null) {
     const b = parseInt(req.body.branchId, 10);
-    if (!Number.isNaN(b)) branchId = b;
+    if (!Number.isNaN(b) && (req.user.role === "ADMIN" || userBranchIds.includes(b))) {
+      branchId = b;
+    }
   }
   if (!branchId) {
-    return res.status(400).json({ error: "Branch is required. Admins must choose a branch (navbar) before checkout." });
+    return res.status(400).json({ error: "Branch is required. Please choose an active branch before checkout." });
   }
 
   const partial = Boolean(partialPayment);
@@ -487,6 +489,20 @@ router.post("/", async (req, res) => {
 
     res.status(201).json(augmentSaleJson(completeSale));
     invalidate("overview-stats");
+
+    logAudit(req, {
+      action: "CREATE_SALE",
+      entity: "Sale",
+      entityId: sale.id,
+      details: {
+        total: sale.grandTotal,
+        itemsCount: items.length,
+        paymentMethod,
+        customerId: sale.customerId,
+        status: sale.status,
+      },
+      branchId: sale.branchId,
+    });
   } catch (err) {
     if (err.status === 400) {
       return res.status(400).json({ error: err.message });
@@ -611,14 +627,20 @@ router.post("/bulk-delete", authorize("ADMIN"), checkPermission("sales.delete"),
 
     res.json({ deleted: ids.length, message: `${ids.length} sale(s) deleted` });
     invalidate("overview-stats");
+
+    logAudit(req, {
+      action: "BULK_DELETE_SALES",
+      entity: "Sale",
+      details: `Bulk deleted ${ids.length} sale(s): ${ids.join(", ")}`,
+    });
   } catch (err) {
     console.error("[POST /sales/bulk-delete]", err.message);
     res.status(500).json({ error: "Could not delete sales" });
   }
 });
 
-// Cancel a sale - only managers and admins can do this
-router.put("/:id/cancel", authorize("ADMIN", "MANAGER"), checkPermission("sales.cancel"), async (req, res) => {
+// Cancel a sale - managers, branch managers, and admins can do this
+router.put("/:id/cancel", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("sales.cancel"), async (req, res) => {
   const id = parseInt(req.params.id);
 
   try {
@@ -647,6 +669,14 @@ router.put("/:id/cancel", authorize("ADMIN", "MANAGER"), checkPermission("sales.
         );
       }
     }, transactionOptions);
+
+    logAudit(req, {
+      action: "CANCEL_SALE",
+      entity: "Sale",
+      entityId: id,
+      details: `Sale #${id} cancelled (amount: ${sale.grandTotal})`,
+      branchId: sale.branchId,
+    });
 
     res.json({ message: "Sale cancelled and stock restored" });
   } catch (err) {
@@ -682,6 +712,14 @@ router.delete("/:id", authorize("ADMIN"), checkPermission("sales.delete"), async
       await tx.saleItem.deleteMany({ where: { saleId: id } });
       await tx.sale.delete({ where: { id } });
     }, transactionOptions);
+
+    logAudit(req, {
+      action: "DELETE_SALE",
+      entity: "Sale",
+      entityId: id,
+      details: `Sale #${id} hard deleted (amount: ${sale.grandTotal})`,
+      branchId: sale.branchId,
+    });
 
     res.json({ message: "Sale deleted" });
   } catch (err) {

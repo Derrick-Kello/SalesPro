@@ -9,7 +9,12 @@ import OfflineStatus from './OfflineStatus'
 import OfflineQueueModal from './OfflineQueueModal'
 import InstallButton from './InstallButton'
 
-const ROLE_LABELS = { ADMIN: 'Administrator', MANAGER: 'Manager', CASHIER: 'Cashier' }
+const ROLE_LABELS = {
+  ADMIN: 'Administrator',
+  BRANCH_MANAGER: 'Branch Manager',
+  MANAGER: 'Manager',
+  CASHIER: 'Cashier',
+}
 
 function getInitials(fullName) {
   // Default params only apply to `undefined`, not `null` — null would crash on .split
@@ -26,11 +31,18 @@ export default function Navbar({ extra }) {
   const [branches, setBranches] = useState([])
   const [queueOpen, setQueueOpen] = useState(false)
 
+  const canSelectBranch =
+    (user?.role === 'ADMIN' || user?.role === 'BRANCH_MANAGER' || (user?.branchIds && user.branchIds.length > 1)) &&
+    branchCtx &&
+    branches.length > 0
+
   useEffect(() => {
     if (user?.role === 'ADMIN') {
       api.get('/branches').then(setBranches).catch(() => {})
+    } else if (user?.role === 'BRANCH_MANAGER' || (user?.branchIds && user.branchIds.length > 1)) {
+      api.get('/branches?assignedOnly=true').then(setBranches).catch(() => {})
     }
-  }, [user?.role])
+  }, [user?.role, user?.branchIds])
 
   function handleLogout() { logout(); navigate('/login') }
 
@@ -50,8 +62,8 @@ export default function Navbar({ extra }) {
         <OfflineStatus onOpenQueue={() => setQueueOpen(true)} />
         <OfflineQueueModal open={queueOpen} onClose={() => setQueueOpen(false)} />
 
-        {/* Branch selector — ADMIN only */}
-        {user?.role === 'ADMIN' && branchCtx && branches.length > 0 && (
+        {/* Branch selector — Admin or Multi-Branch / Branch Manager */}
+        {canSelectBranch && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <GitBranch size={14} color="var(--text-muted)" strokeWidth={2} />
             <select
@@ -59,7 +71,7 @@ export default function Navbar({ extra }) {
               onChange={e => branchCtx.setSelectedBranchId(e.target.value ? parseInt(e.target.value) : null)}
               style={{ fontSize: 13, padding: '5px 10px', border: '1.5px solid var(--border)', borderRadius: 8, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', cursor: 'pointer' }}
             >
-              <option value="">All Branches</option>
+              <option value="">{user?.role === 'ADMIN' ? 'All Branches' : 'All My Branches'}</option>
               {branches.filter(b => b.isActive).map(b => (
                 <option key={b.id} value={b.id}>{b.name}</option>
               ))}

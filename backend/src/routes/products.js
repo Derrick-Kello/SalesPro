@@ -6,6 +6,7 @@ const transactionOptions = require("../prisma/transactionOptions");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { syncProductTags } = require("../utils/tagHelpers");
 const { assertUniqueProductName, variantProductName, parseVariantProductName } = require("../utils/productNames");
+const { logAudit } = require("../utils/auditLogger");
 
 function sanitizeBranchIds(branchIds) {
   if (!Array.isArray(branchIds)) return [];
@@ -182,8 +183,8 @@ router.get("/:id", async (req, res) => {
   }
 });
 
-// Add a new product - only managers and admins
-router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create"), async (req, res) => {
+// Add a new product - managers, branch managers, and admins
+router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("products.create"), async (req, res) => {
   const {
     name,
     category,
@@ -446,6 +447,18 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
     }, transactionOptions);
 
     res.status(201).json(mapProduct(product));
+
+    logAudit(req, {
+      action: "CREATE_PRODUCT",
+      entity: "Product",
+      entityId: product.id,
+      details: {
+        name: product.name,
+        category: product.category,
+        price: product.price,
+        isParent: product.isParent,
+      },
+    });
   } catch (err) {
     console.error("[POST /products]", err);
     if (err.code === "P2002") {
@@ -468,7 +481,7 @@ router.post("/", authorize("ADMIN", "MANAGER"), checkPermission("products.create
 });
 
 // Update product details
-router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.edit"), async (req, res) => {
+router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("products.edit"), async (req, res) => {
   const { name, category, price, costPrice, costPriceExpenses, barcode, description, branchIds, tags } = req.body;
   const id = parseInt(req.params.id, 10);
 
@@ -673,6 +686,17 @@ router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.edit
     }, transactionOptions);
 
     res.json(mapProduct(product));
+
+    logAudit(req, {
+      action: "UPDATE_PRODUCT",
+      entity: "Product",
+      entityId: id,
+      details: {
+        name: product.name,
+        category: product.category,
+        price: product.price,
+      },
+    });
   } catch (err) {
     console.error("[PUT /products/:id]", err);
     if (err.code === "P2002") {
@@ -695,7 +719,7 @@ router.put("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.edit
 });
 
 // Soft delete - we mark it inactive rather than removing it from the database
-router.delete("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.delete"), async (req, res) => {
+router.delete("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("products.delete"), async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     const existing = await prisma.product.findUnique({ where: { id } });
@@ -714,6 +738,14 @@ router.delete("/:id", authorize("ADMIN", "MANAGER"), checkPermission("products.d
         data: { isActive: false },
       });
     }
+
+    logAudit(req, {
+      action: "DELETE_PRODUCT",
+      entity: "Product",
+      entityId: id,
+      details: `Product #${id} (${existing.name}) removed`,
+    });
+
     res.json({ message: "Product removed" });
   } catch (err) {
     res.status(500).json({ error: "Could not remove product" });

@@ -111,8 +111,53 @@ const PERMISSION_GROUPS = [
 
 const ALL_KEYS = PERMISSION_GROUPS.flatMap((g) => g.permissions.map((p) => p.key));
 
+const BUILT_IN_ROLES = ["ADMIN", "BRANCH_MANAGER", "MANAGER", "CASHIER"];
+
 // Sensible defaults for each role. ADMIN is always granted everything.
 const ROLE_DEFAULTS = {
+  BRANCH_MANAGER: {
+    "dashboard.view": true,
+    "products.view": true,
+    "products.create": true,
+    "products.edit": true,
+    "products.delete": false,
+    "inventory.view": true,
+    "inventory.adjust": true,
+    "transfers.view": true,
+    "transfers.create": true,
+    "transfers.delete": false,
+    "pos.access": true,
+    "sales.view": true,
+    "sales.cancel": true,
+    "sales.delete": false,
+    "branches.view": true,
+    "branches.create": false,
+    "branches.edit": false,
+    "branches.deactivate": false,
+    "warehouses.view": true,
+    "warehouses.create": false,
+    "warehouses.edit": false,
+    "warehouses.deactivate": false,
+    "expenses.view": true,
+    "expenses.create": true,
+    "expenses.edit": true,
+    "expenses.delete": true,
+    "expense_categories.manage": true,
+    "customers.view": true,
+    "customers.create": true,
+    "customers.edit": true,
+    "customers.delete": false,
+    "suppliers.view": true,
+    "suppliers.create": true,
+    "suppliers.edit": true,
+    "suppliers.delete": false,
+    "users.view": true,
+    "users.create": true,
+    "users.edit": true,
+    "users.deactivate": true,
+    "reports.view": true,
+    "settings.access": false,
+  },
   MANAGER: {
     "dashboard.view": true,
     "products.view": true,
@@ -202,3 +247,4 @@ const ROLE_DEFAULTS = {
 };
 
 module.exports = { PERMISSION_GROUPS, ALL_KEYS, ROLE_DEFAULTS };
+module.exports = { PERMISSION_GROUPS, ALL_KEYS, ROLE_DEFAULTS, BUILT_IN_ROLES };

@@ -71,10 +71,10 @@ export default function Register() {
   const { fmt, currency } = useCurrency()
   const branchCtx = useBranch()
   const selectedBranchId = branchCtx?.selectedBranchId ?? null
-  const branchId =
-    user?.role === 'ADMIN'
-      ? selectedBranchId
-      : (user?.branchId ?? null)
+  const canSwitchBranch = user?.role === 'ADMIN' || user?.role === 'BRANCH_MANAGER' || (user?.branchIds?.length || 0) > 1
+  const branchId = canSwitchBranch
+    ? (selectedBranchId ?? (user?.role !== 'ADMIN' && (user?.branchIds?.length || 0) <= 1 ? (user?.branchId ?? null) : null))
+    : (user?.branchId ?? null)
   const [allProducts, setAllProducts] = useState([])
   const [products, setProducts]       = useState([])
   const [customers, setCustomers]     = useState([])
@@ -553,7 +553,7 @@ export default function Register() {
         : undefined,
       paymentReference: payRef || null,
       currency: currency.code,
-      ...(user?.role === 'ADMIN' && branchId ? { branchId } : {}),
+      ...(branchId ? { branchId } : {}),
     }
 
     try {
@@ -674,7 +674,7 @@ export default function Register() {
         tax,
         shipping: shippingAmt,
         customerId: customerId || null,
-        branchId: user?.role === 'ADMIN' && branchId ? branchId : undefined,
+        branchId: branchId || undefined,
       })
     } catch (err) {
       setCheckoutError(err.message)
@@ -739,9 +739,9 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
     {!branchId && (
       <div style={{ padding: 40, textAlign: 'center' }}>
         <AlertTriangle size={40} color="var(--warning)" style={{ marginBottom: 16 }} />
-        <h3 style={{ marginBottom: 8 }}>{user?.role === 'ADMIN' ? 'Select a branch' : 'No Branch Assigned'}</h3>
+        <h3 style={{ marginBottom: 8 }}>{canSwitchBranch ? 'Select a branch' : 'No Branch Assigned'}</h3>
         <p style={{ color: 'var(--text-muted)' }}>
-          {user?.role === 'ADMIN'
+          {canSwitchBranch
             ? 'Use the branch selector in the top bar to choose where this sale will be recorded, then add items to the cart.'
             : 'Your account is not assigned to a branch. Please contact an administrator.'}
         </p>

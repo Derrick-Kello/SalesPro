@@ -3,6 +3,7 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
+const { logAudit } = require("../utils/auditLogger");
 
 const router = express.Router();
 
@@ -64,6 +65,12 @@ router.post("/", checkPermission("customers.create"), async (req, res) => {
     const customer = await prisma.customer.create({
       data: { name, phone, email, address, createdById: req.user.id },
     });
+    logAudit(req, {
+      action: "CREATE_CUSTOMER",
+      entity: "Customer",
+      entityId: customer.id,
+      details: { name: customer.name, phone: customer.phone, email: customer.email },
+    });
     res.status(201).json(customer);
   } catch (err) {
     if (err.code === "P2002") {
@@ -83,6 +90,12 @@ router.put("/:id", checkPermission("customers.edit"), async (req, res) => {
       where: { id },
       data: { name, phone, email, address },
     });
+    logAudit(req, {
+      action: "UPDATE_CUSTOMER",
+      entity: "Customer",
+      entityId: id,
+      details: { name: customer.name, phone: customer.phone, email: customer.email },
+    });
     res.json(customer);
   } catch (err) {
     res.status(500).json({ error: "Could not update customer" });
@@ -90,8 +103,18 @@ router.put("/:id", checkPermission("customers.edit"), async (req, res) => {
 });
 
 router.delete("/:id", authorize("ADMIN"), checkPermission("customers.delete"), async (req, res) => {
+  const id = parseInt(req.params.id, 10);
   try {
-    await prisma.customer.delete({ where: { id: parseInt(req.params.id) } });
+    const existing = await prisma.customer.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: "Customer not found" });
+
+    await prisma.customer.delete({ where: { id } });
+    logAudit(req, {
+      action: "DELETE_CUSTOMER",
+      entity: "Customer",
+      entityId: id,
+      details: `Customer #${id} (${existing.name}) deleted`,
+    });
     res.json({ message: "Customer deleted" });
   } catch (err) {
     res.status(500).json({ error: "Could not delete customer" });

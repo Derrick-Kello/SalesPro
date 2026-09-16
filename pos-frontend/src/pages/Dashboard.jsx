@@ -21,13 +21,15 @@ import PurchaseHistory from '../components/dashboard/PurchaseHistory'
 import CreateTransfer  from '../components/dashboard/CreateTransfer'
 import Transfers       from '../components/dashboard/Transfers'
 import Settings from '../components/dashboard/Settings'
+import AuditLogs from '../components/dashboard/AuditLogs'
+import { useAuth } from '../context/AuthContext'
 import {
   LayoutDashboard, Package2, Boxes, Users as UsersIcon,
   Receipt, BarChart3, UserCog, Menu, ChevronDown, ChevronRight,
   Truck, DollarSign, PlusCircle, Tag, FileText, TrendingUp,
   AlertTriangle, Warehouse, List, Printer, GitBranch, ArrowRightLeft,
   ShoppingCart, Settings as SettingsIcon, ClipboardList, History, PackagePlus,
-  Layers,
+  Layers, ShieldCheck,
 } from 'lucide-react'
 
 const SIDEBAR = [
@@ -88,6 +90,7 @@ const SIDEBAR = [
     ],
   },
   { key: 'settings', label: 'Settings', icon: SettingsIcon, perm: 'settings.access' },
+  { key: 'audit-logs', label: 'Audit Logs', icon: ShieldCheck, adminOnly: true },
 ]
 
 const REPORT_MAP = {
@@ -124,6 +127,7 @@ const TAB_COMPONENTS = {
   'transfers':           () => <Transfers />,
   'create-transfer':     () => <CreateTransfer />,
   'settings':            () => <Settings />,
+  'audit-logs':          () => <AuditLogs />,
 }
 
 function KeepAlive({ active, visited }) {
@@ -144,6 +148,7 @@ function KeepAlive({ active, visited }) {
 
 export default function Dashboard() {
   const { can } = usePermissions()
+  const { user } = useAuth()
   const [active, setActive] = useState('overview')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [expanded, setExpanded] = useState({ Products: true, Purchase: false, Sales: true, People: false, Reports: false, Expenses: false })
@@ -165,6 +170,7 @@ export default function Dashboard() {
   }
 
   function isVisible(item) {
+    if (item.adminOnly) return user?.role === 'ADMIN'
     if (item.perm) return can(item.perm)
     return true
   }

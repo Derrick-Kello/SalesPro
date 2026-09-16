@@ -18,7 +18,7 @@ const authenticate = (req, res, next) => {
   }
 };
 
-const BUILT_IN_ROLES = ["ADMIN", "MANAGER", "CASHIER"];
+const BUILT_IN_ROLES = ["ADMIN", "BRANCH_MANAGER", "MANAGER", "CASHIER"];
 
 const authorize = (...roles) => {
   return (req, res, next) => {

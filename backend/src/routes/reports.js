@@ -2,7 +2,7 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const { authenticate, authorize } = require("../middleware/auth");
 const cache = require("../cache");
-const { resolveBranchId } = require("../utils/branchScope");
+const { resolveBranchId, resolveBranchWhere, resolveBranchSqlFilter, getUserBranchIds } = require("../utils/branchScope");
 
 const router = express.Router();
 
@@ -168,8 +168,10 @@ function cached(key, fn) {
 
 // ── Overview stats ────────────────────────────────────────────────────────────
 router.get("/overview-stats", authenticate, (req, res) => {
-  const branchId = resolveBranchId(req);
-  const cacheKey = branchId ? `overview-stats-branch-${branchId}` : "overview-stats";
+  const branchWhere = resolveBranchWhere(req, "branchId");
+  const branchFilter = resolveBranchSqlFilter(req, "branchId");
+  const branchKey = req.query.branchId ? req.query.branchId : (getUserBranchIds(req.user).join("_") || "all");
+  const cacheKey = req.user.role === "ADMIN" && !req.query.branchId ? "overview-stats" : `overview-stats-scope-${branchKey}`;
 
   return cached(cacheKey, async () => {
     const now = new Date();
@@ -180,10 +182,9 @@ router.get("/overview-stats", authenticate, (req, res) => {
     startOfWeek.setDate(now.getDate() - 6);
     startOfWeek.setHours(0, 0, 0, 0);
 
-    const branchFilter = branchId ? `AND "branchId" = ${branchId}` : "";
-    const salesWhere      = { createdAt: { gte: startOfMonth }, status: "COMPLETED", ...(branchId ? { branchId } : {}) };
-    const salesTodayWhere = { createdAt: { gte: startOfToday, lte: endOfToday }, status: "COMPLETED", ...(branchId ? { branchId } : {}) };
-    const expensesWhere   = { date: { gte: startOfMonth }, ...(branchId ? { branchId } : {}) };
+    const salesWhere      = { createdAt: { gte: startOfMonth }, status: "COMPLETED", ...branchWhere };
+    const salesTodayWhere = { createdAt: { gte: startOfToday, lte: endOfToday }, status: "COMPLETED", ...branchWhere };
+    const expensesWhere   = { date: { gte: startOfMonth }, ...branchWhere };
 
     const [
       salesAgg,
@@ -210,7 +211,7 @@ router.get("/overview-stats", authenticate, (req, res) => {
         _sum: { amount: true },
       }),
       prisma.branchInventory.findMany({
-        where: { quantity: { lte: 10 }, ...(branchId ? { branchId } : {}) },
+        where: { quantity: { lte: 10 }, ...branchWhere },
         select: { quantity: true, lowStockAlert: true, product: { select: { name: true } } },
         orderBy: { quantity: "asc" },
         take: 20,
@@ -225,7 +226,7 @@ router.get("/overview-stats", authenticate, (req, res) => {
       prisma.$queryRawUnsafe(`
         SELECT DATE(date)::text AS date, SUM(amount)::float AS expenses
         FROM expenses
-        WHERE date >= $1 ${branchId ? `AND "branchId" = ${branchId}` : ""}
+        WHERE date >= $1 ${branchFilter}
         GROUP BY DATE(date)
         ORDER BY date ASC
       `, startOfWeek),
@@ -279,13 +280,12 @@ router.get("/overview-stats", authenticate, (req, res) => {
 });
 
 // ── Profit & Loss (date range + branch; not cached) ──────────────────────────
-router.get("/profit-loss", authenticate, authorize("ADMIN", "MANAGER"), async (req, res) => {
+router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
   try {
-    const branchId = resolveBranchId(req);
     const { startDate, endDate } = req.query;
 
-    const saleBranch = branchId ? { branchId } : {};
-    const expenseBranch = branchId ? { branchId } : {};
+    const saleBranch = resolveBranchWhere(req, "branchId");
+    const expenseBranch = resolveBranchWhere(req, "branchId");
 
     const saleDateClause = prismaSaleCreatedAtClause(startDate, endDate);
     const expenseDateClause = prismaExpenseDateClause(startDate, endDate);
@@ -456,17 +456,17 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "MANAGER"), async (r
 });
 
 // ── Daily report ─────────────────────────────────────────────────────────────
-router.get("/daily", authenticate, authorize("ADMIN", "MANAGER"), async (req, res) => {
+router.get("/daily", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
   try {
-    const branchId = resolveBranchId(req);
+    const branchWhere = resolveBranchWhere(req, "branchId");
+    const branchFilter = resolveBranchSqlFilter(req, "branchId", "s");
     const targetDate = req.query.date ? new Date(req.query.date) : new Date();
     const start = new Date(targetDate); start.setHours(0, 0, 0, 0);
     const end   = new Date(targetDate); end.setHours(23, 59, 59, 999);
-    const branchFilter = branchId ? `AND "branchId" = ${branchId}` : "";
 
     const [agg, topProducts] = await Promise.all([
       prisma.sale.aggregate({
-        where: { createdAt: { gte: start, lte: end }, status: "COMPLETED", ...(branchId ? { branchId } : {}) },
+        where: { createdAt: { gte: start, lte: end }, status: "COMPLETED", ...branchWhere },
         _sum: { grandTotal: true },
         _count: { id: true },
       }),
@@ -492,16 +492,16 @@ router.get("/daily", authenticate, authorize("ADMIN", "MANAGER"), async (req, re
 });
 
 // ── Weekly report ─────────────────────────────────────────────────────────────
-router.get("/weekly", authenticate, authorize("ADMIN", "MANAGER"), async (req, res) => {
+router.get("/weekly", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
   try {
-    const branchId = resolveBranchId(req);
+    const branchWhere = resolveBranchWhere(req, "branchId");
+    const branchFilter = resolveBranchSqlFilter(req, "branchId");
     const end   = new Date(); end.setHours(23, 59, 59, 999);
     const start = new Date(); start.setDate(start.getDate() - 6); start.setHours(0, 0, 0, 0);
-    const branchFilter = branchId ? `AND "branchId" = ${branchId}` : "";
 
     const [agg, dailyBreakdown] = await Promise.all([
       prisma.sale.aggregate({
-        where: { createdAt: { gte: start, lte: end }, status: "COMPLETED", ...(branchId ? { branchId } : {}) },
+        where: { createdAt: { gte: start, lte: end }, status: "COMPLETED", ...branchWhere },
         _sum: { grandTotal: true },
         _count: { id: true },
       }),
@@ -526,13 +526,12 @@ router.get("/weekly", authenticate, authorize("ADMIN", "MANAGER"), async (req, r
 });
 
 // ── Product performance ───────────────────────────────────────────────────────
-router.get("/products", authenticate, authorize("ADMIN", "MANAGER"), async (req, res) => {
+router.get("/products", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
   try {
-    const branchId = resolveBranchId(req);
+    const branchFilter = resolveBranchSqlFilter(req, "branchId", "s");
     const { startDate, endDate } = req.query;
     const start = startDate ? new Date(startDate) : new Date(0);
     const end   = endDate   ? (() => { const d = new Date(endDate); d.setHours(23,59,59,999); return d; })() : new Date();
-    const branchFilter = branchId ? `AND s."branchId" = ${branchId}` : "";
 
     const result = await prisma.$queryRawUnsafe(`
       SELECT si."productId" AS "productId", p.name, p.category,
@@ -558,13 +557,12 @@ router.get("/products", authenticate, authorize("ADMIN", "MANAGER"), async (req,
 });
 
 // ── Cashier performance ───────────────────────────────────────────────────────
-router.get("/cashiers", authenticate, authorize("ADMIN", "MANAGER"), async (req, res) => {
+router.get("/cashiers", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
   try {
-    const branchId = resolveBranchId(req);
+    const branchFilter = resolveBranchSqlFilter(req, "branchId", "s");
     const { startDate, endDate } = req.query;
     const start = startDate ? new Date(startDate) : new Date(0);
     const end   = endDate   ? (() => { const d = new Date(endDate); d.setHours(23,59,59,999); return d; })() : new Date();
-    const branchFilter = branchId ? `AND s."branchId" = ${branchId}` : "";
 
     const result = await prisma.$queryRawUnsafe(`
       SELECT s."userId" AS "userId", u."fullName" AS "fullName", u.username,
@@ -583,10 +581,9 @@ router.get("/cashiers", authenticate, authorize("ADMIN", "MANAGER"), async (req,
 });
 
 // ── Inventory report ──────────────────────────────────────────────────────────
-router.get("/inventory", authenticate, authorize("ADMIN", "MANAGER"), async (req, res) => {
+router.get("/inventory", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
   try {
-    const branchId = resolveBranchId(req);
-    const where = branchId ? { branchId } : {};
+    const where = resolveBranchWhere(req, "branchId");
 
     const inventory = await prisma.branchInventory.findMany({
       where,
@@ -607,13 +604,23 @@ router.get("/inventory", authenticate, authorize("ADMIN", "MANAGER"), async (req
 });
 
 // ── Branches report (outlet profile + stock + trading in period) ─────────────
-router.get("/branches", authenticate, authorize("ADMIN", "MANAGER"), async (req, res) => {
+router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
   try {
     const scopeBranchId = resolveBranchId(req);
     const { startDate, endDate } = req.query;
 
     const branchWhere = {};
     if (scopeBranchId !== undefined && scopeBranchId !== null) branchWhere.id = scopeBranchId;
+    if (req.user.role !== "ADMIN") {
+      const allowed = getUserBranchIds(req.user);
+      if (req.query.branchId && allowed.includes(parseInt(req.query.branchId, 10))) {
+        branchWhere.id = parseInt(req.query.branchId, 10);
+      } else {
+        branchWhere.id = { in: allowed.length ? allowed : [-1] };
+      }
+    } else if (req.query.branchId) {
+      branchWhere.id = parseInt(req.query.branchId, 10);
+    }
 
     const branches = await prisma.branch.findMany({
       where: branchWhere,
@@ -895,9 +902,8 @@ router.get("/branches", authenticate, authorize("ADMIN", "MANAGER"), async (req,
 });
 
 // ── Warehouse report (warehouse_inventory + transfer economics + history) ──
-router.get("/warehouse", authenticate, authorize("ADMIN", "MANAGER"), async (req, res) => {
+router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
   try {
-    const scopeBranchId = resolveBranchId(req);
     const warehouseIdParam =
       req.query.warehouseId != null && req.query.warehouseId !== ""
         ? parseInt(req.query.warehouseId, 10)
@@ -908,9 +914,8 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "MANAGER"), async (req
     if (!Number.isNaN(warehouseIdParam) && warehouseIdParam !== null && warehouseIdParam > 0) {
       whWhere.id = warehouseIdParam;
     }
-    if (scopeBranchId !== undefined && scopeBranchId !== null) {
-      whWhere.branchId = scopeBranchId;
-    }
+    const branchWhere = resolveBranchWhere(req, "branchId");
+    Object.assign(whWhere, branchWhere);
 
     const list = await prisma.warehouse.findMany({
       where: whWhere,
