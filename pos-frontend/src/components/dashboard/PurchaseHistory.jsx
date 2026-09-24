@@ -14,6 +14,13 @@ import {
   TableSelectHeader,
 } from '../table/TableColumns'
 import { buildMotherGroupKey, getMotherVariantName } from '../../utils/variantGrouping'
+import {
+  destQueryParam,
+  destTypeLabel,
+  destValue,
+  parseDestValue,
+  receiptDestination,
+} from '../../utils/purchaseDestination'
 import { MoreVertical, Search } from 'lucide-react'
 import PurchaseEditForm, { lineFromReceipt } from '../purchase/PurchaseEditForm'
 import { fmtDateTime } from '../../utils/dateFormat'
@@ -27,12 +34,14 @@ export default function PurchaseHistory() {
   const { showError, showSuccess } = useAlert()
   const [rows, setRows] = useState([])
   const [warehouses, setWarehouses] = useState([])
+  const [branches, setBranches] = useState([])
   const [suppliers, setSuppliers] = useState([])
   const [products, setProducts] = useState([])
   const [editLineEdits, setEditLineEdits] = useState([])
   const [tableSearch, setTableSearch] = useState('')
   const [loading, setLoading] = useState(true)
-  const [warehouseId, setWarehouseId] = useState('')
+  // "wh:3" / "br:2" — filters across both destination kinds
+  const [destination, setDestination] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [editGroup, setEditGroup] = useState(null)
@@ -44,7 +53,9 @@ export default function PurchaseHistory() {
   async function load(silent) {
     if (!silent) setLoading(true)
     const params = new URLSearchParams()
-    if (warehouseId) params.append('warehouseId', warehouseId)
+    const dest = parseDestValue(destination)
+    if (dest?.warehouseId) params.append('warehouseId', String(dest.warehouseId))
+    if (dest?.branchId) params.append('branchId', String(dest.branchId))
     if (startDate) params.append('startDate', startDate)
     if (endDate) params.append('endDate', endDate)
     const qs = params.toString() ? `?${params}` : ''
@@ -56,14 +67,16 @@ export default function PurchaseHistory() {
       showError(err.message || 'Could not load purchase receipts')
     }
     try {
-      const [wh, sp, pr] = await Promise.all([
+      const [wh, sp, pr, br] = await Promise.all([
         api.get('/warehouses').catch(() => []),
         api.get('/suppliers').catch(() => []),
         api.get('/products').catch(() => []),
+        api.get('/branches').catch(() => []),
       ])
       setWarehouses(Array.isArray(wh) ? wh : [])
       setSuppliers(Array.isArray(sp) ? sp : [])
       setProducts(Array.isArray(pr) ? pr : [])
+      setBranches(Array.isArray(br) ? br : [])
     } catch {
       /* receipts already loaded; filters/edit helpers are optional */
     } finally {
@@ -87,7 +100,7 @@ export default function PurchaseHistory() {
       groupsMap.set(key, {
         key,
         motherName,
-        warehouse: r.warehouse || null,
+        destination: receiptDestination(r),
         latestAt: r.createdAt,
         qty: 0,
         value: 0,
@@ -132,8 +145,9 @@ export default function PurchaseHistory() {
     return groups.filter((g) =>
       [
         g.motherName,
-        g.warehouse?.name,
-        g.warehouse?.branchName,
+        g.destination?.name,
+        g.destination?.branchName,
+        destTypeLabel(g.destination),
         g.suppliers.join(' '),
         groupPaymentState(g),
       ].some((v) => String(v ?? '').toLowerCase().includes(q))
@@ -209,8 +223,8 @@ export default function PurchaseHistory() {
         showError('Supplier is required on every line')
         return
       }
-      if (!ed.warehouseId || !ed.productId || !ed.quantity || parseInt(ed.quantity, 10) <= 0) {
-        showError('Warehouse, product, and quantity are required on every line')
+      if (!ed.destination || !ed.productId || !ed.quantity || parseInt(ed.quantity, 10) <= 0) {
+        showError('Destination, product, and quantity are required on every line')
         return
       }
     }
@@ -219,7 +233,7 @@ export default function PurchaseHistory() {
       await api.patch('/purchase/warehouse-receipts/bulk-edit', {
         lines: editLineEdits.map((ed) => ({
           id: parseInt(ed.id, 10),
-          warehouseId: parseInt(ed.warehouseId, 10),
+          ...parseDestValue(ed.destination),
           productId: parseInt(ed.productId, 10),
           quantity: parseInt(ed.quantity, 10),
           supplier: ed.supplier.trim(),
@@ -291,13 +305,22 @@ export default function PurchaseHistory() {
           marginBottom: 18,
         }}
       >
-        <div className="form-group" style={{ marginBottom: 0, minWidth: 200 }}>
-          <label>Warehouse</label>
-          <select value={warehouseId} onChange={e => setWarehouseId(e.target.value)}>
+        <div className="form-group" style={{ marginBottom: 0, minWidth: 220 }}>
+          <label>Destination</label>
+          <select value={destination} onChange={e => setDestination(e.target.value)}>
             <option value="">All</option>
-            {warehouses.filter(w => w.isActive !== false).map(w => (
-              <option key={w.id} value={w.id}>{w.name}</option>
-            ))}
+            <optgroup label="Warehouses">
+              {warehouses.filter(w => w.isActive !== false).map(w => (
+                <option key={`wh-${w.id}`} value={destValue('WAREHOUSE', w.id)}>{w.name}</option>
+              ))}
+            </optgroup>
+            {branches.length > 0 && (
+              <optgroup label="Branches (direct)">
+                {branches.filter(b => b.isActive !== false).map(b => (
+                  <option key={`br-${b.id}`} value={destValue('BRANCH', b.id)}>{b.name}</option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </div>
         <div className="form-group" style={{ marginBottom: 0 }}>
@@ -334,7 +357,7 @@ export default function PurchaseHistory() {
           <input
             value={tableSearch}
             onChange={(e) => setTableSearch(e.target.value)}
-            placeholder="Search mother variant, warehouse, supplier, status…"
+            placeholder="Search mother variant, destination, supplier, status…"
             style={{ paddingLeft: 36, width: '100%' }}
           />
         </div>
@@ -351,8 +374,8 @@ export default function PurchaseHistory() {
               />
               <th style={{ width: 44, textAlign: 'center' }}>#</th>
               <th>Date</th>
-              <th>Warehouse</th>
-              <th>Outlet</th>
+              <th>Destination</th>
+              <th>Type</th>
               <th>Mother Variant</th>
               <th style={{ textAlign: 'right' }}>Qty</th>
               <th style={{ textAlign: 'right' }}>Total value</th>
@@ -367,7 +390,7 @@ export default function PurchaseHistory() {
               <tr>
                 <td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '36px 0' }}>
                   {groups.length === 0
-                    ? 'No receipts yet — use Purchase → Receive to warehouse.'
+                    ? 'No receipts yet — use Purchase → Receive stock.'
                     : 'No groups match your search.'}
                 </td>
               </tr>
@@ -382,9 +405,14 @@ export default function PurchaseHistory() {
                 <td style={{ fontSize: 12.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                   {g.latestAt ? fmtDateTime(g.latestAt) : '—'}
                 </td>
-                <td style={{ fontWeight: 600 }}>{g.warehouse?.name ?? '—'}</td>
+                <td style={{ fontWeight: 600 }}>{g.destination?.name ?? '—'}</td>
                 <td style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                  {g.warehouse?.branchName ?? '—'}
+                  <span className={`badge ${g.destination?.type === 'BRANCH' ? 'badge-purple' : 'badge-info'}`}>
+                    {destTypeLabel(g.destination)}
+                  </span>
+                  {g.destination?.type !== 'BRANCH' && g.destination?.branchName
+                    ? ` · ${g.destination.branchName}`
+                    : ''}
                 </td>
                 <td style={{ fontWeight: 600 }}>{g.motherName}</td>
                 <td style={{ textAlign: 'right' }}>{g.qty}</td>
@@ -428,7 +456,7 @@ export default function PurchaseHistory() {
                     >
                       <Link
                         className="btn btn-sm btn-outline"
-                        to={`/dashboard/purchase-history/details?warehouseId=${encodeURIComponent(String(g.warehouse?.id || ''))}&mother=${encodeURIComponent(g.motherName)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`}
+                        to={`/dashboard/purchase-history/details?${destQueryParam(g.destination)}&mother=${encodeURIComponent(g.motherName)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`}
                         onClick={closeActionsMenu}
                       >
                         Details
@@ -485,6 +513,7 @@ export default function PurchaseHistory() {
             lineEdits={editLineEdits}
             onLineChange={onEditLineChange}
             warehouses={warehouses}
+            branches={branches}
             products={products}
             suppliers={suppliers}
           />

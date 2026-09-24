@@ -167,7 +167,7 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
 
         <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14, maxWidth: 800, lineHeight: 1.5 }}>
           Stock here is counted per warehouse (isolated ledger). Outlet stock only changes via Transfers —
-          warehouse restock is handled under Purchase → Receive to warehouse or Warehouses → Stock.
+          warehouse restock is handled under Purchase → Receive stock or Warehouses → Stock.
         </p>
 
         {data.dateFiltered === true && (

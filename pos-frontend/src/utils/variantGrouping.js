@@ -1,3 +1,5 @@
+import { receiptDestValue } from './purchaseDestination'
+
 export function getMotherVariantName(name) {
   const raw = String(name || '').trim()
   if (!raw) return 'Unknown variant'
@@ -29,7 +31,6 @@ export function normalizeMotherName(name) {
 
 export function buildMotherGroupKey(row) {
   const mother = normalizeMotherName(row?.product?.name)
-  const wh = row?.warehouse?.id ? String(row.warehouse.id) : 'na'
-  return `${wh}::${mother}`
+  const dest = receiptDestValue(row) || 'na'
+  return `${dest}::${mother}`
 }
-

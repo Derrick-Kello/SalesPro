@@ -13,6 +13,7 @@ import {
   TableSelectHeader,
 } from '../components/table/TableColumns'
 import { getMotherVariantName, normalizeMotherName } from '../utils/variantGrouping'
+import { destTypeLabel, parseDestValue, receiptDestination } from '../utils/purchaseDestination'
 import { MoreVertical, Search } from 'lucide-react'
 import PurchaseEditForm, { lineFromReceipt } from '../components/purchase/PurchaseEditForm'
 import { fmtDateTime } from '../utils/dateFormat'
@@ -32,6 +33,7 @@ export default function PurchaseMotherDetailsPage() {
   const [editRow, setEditRow] = useState(null)
   const [editLineEdits, setEditLineEdits] = useState([])
   const [warehouses, setWarehouses] = useState([])
+  const [branches, setBranches] = useState([])
   const [products, setProducts] = useState([])
   const [paymentRow, setPaymentRow] = useState(null)
   const [paymentStatus, setPaymentStatus] = useState('PAID')
@@ -40,6 +42,7 @@ export default function PurchaseMotherDetailsPage() {
 
   const mother = params.get('mother') || ''
   const warehouseId = params.get('warehouseId') || ''
+  const branchId = params.get('branchId') || ''
   const startDate = params.get('startDate') || ''
   const endDate = params.get('endDate') || ''
 
@@ -48,20 +51,23 @@ export default function PurchaseMotherDetailsPage() {
     try {
       const qs = new URLSearchParams()
       if (warehouseId) qs.set('warehouseId', warehouseId)
+      if (branchId) qs.set('branchId', branchId)
       if (startDate) qs.set('startDate', startDate)
       if (endDate) qs.set('endDate', endDate)
       const list = await api.get(`/purchase/warehouse-receipts${qs.toString() ? `?${qs}` : ''}`)
       const needle = normalizeMotherName(mother)
       const filtered = (Array.isArray(list) ? list : []).filter((r) => normalizeMotherName(r?.product?.name) === needle)
       setRows(filtered)
-      const [sp, wh, pr] = await Promise.all([
+      const [sp, wh, pr, br] = await Promise.all([
         api.get('/suppliers').catch(() => []),
         api.get('/warehouses').catch(() => []),
         api.get('/products').catch(() => []),
+        api.get('/branches').catch(() => []),
       ])
       setSuppliers(Array.isArray(sp) ? sp : [])
       setWarehouses(Array.isArray(wh) ? wh : [])
       setProducts(Array.isArray(pr) ? pr : [])
+      setBranches(Array.isArray(br) ? br : [])
     } catch (err) {
       showError(err.message || 'Could not load variant details')
       setRows([])
@@ -70,7 +76,7 @@ export default function PurchaseMotherDetailsPage() {
     }
   }
 
-  useEffect(() => { load() }, [mother, warehouseId, startDate, endDate])
+  useEffect(() => { load() }, [mother, warehouseId, branchId, startDate, endDate])
 
   const filteredRows = useMemo(() => {
     const q = tableSearch.trim().toLowerCase()
@@ -78,7 +84,8 @@ export default function PurchaseMotherDetailsPage() {
     return rows.filter((r) =>
       [
         r.product?.name,
-        r.warehouse?.name,
+        receiptDestination(r).name,
+        destTypeLabel(receiptDestination(r)),
         r.supplier,
         r.note,
         r.receivedBy?.fullName,
@@ -193,8 +200,8 @@ export default function PurchaseMotherDetailsPage() {
       showError('Supplier is required')
       return
     }
-    if (!ed.warehouseId || !ed.productId || !ed.quantity || parseInt(ed.quantity, 10) <= 0) {
-      showError('Warehouse, product, and quantity are required')
+    if (!ed.destination || !ed.productId || !ed.quantity || parseInt(ed.quantity, 10) <= 0) {
+      showError('Destination, product, and quantity are required')
       return
     }
     setSavingEdit(true)
@@ -203,7 +210,7 @@ export default function PurchaseMotherDetailsPage() {
         lines: [
           {
             id: parseInt(ed.id, 10),
-            warehouseId: parseInt(ed.warehouseId, 10),
+            ...parseDestValue(ed.destination),
             productId: parseInt(ed.productId, 10),
             quantity: parseInt(ed.quantity, 10),
             supplier: ed.supplier.trim(),
@@ -262,7 +269,7 @@ export default function PurchaseMotherDetailsPage() {
             <input
               value={tableSearch}
               onChange={(e) => setTableSearch(e.target.value)}
-              placeholder="Search variant, warehouse, supplier, note…"
+              placeholder="Search variant, destination, supplier, note…"
               style={{ paddingLeft: 36, width: '100%' }}
             />
           </div>
@@ -279,7 +286,7 @@ export default function PurchaseMotherDetailsPage() {
                 />
                 <th style={{ width: 44, textAlign: 'center' }}>#</th>
                 <th>Date</th>
-                <th>Warehouse</th>
+                <th>Destination</th>
                 <th>Variant Item</th>
                 <th style={{ textAlign: 'right' }}>Qty</th>
                 <th style={{ textAlign: 'right' }}>Unit cost</th>
@@ -309,7 +316,12 @@ export default function PurchaseMotherDetailsPage() {
                   <td style={{ fontSize: 12.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
                     {r.createdAt ? fmtDateTime(r.createdAt) : '—'}
                   </td>
-                  <td style={{ fontWeight: 600 }}>{r.warehouse?.name ?? '—'}</td>
+                  <td style={{ fontWeight: 600 }}>
+                    {receiptDestination(r).name ?? '—'}
+                    <div style={{ fontWeight: 400, fontSize: 12, color: 'var(--text-muted)' }}>
+                      {destTypeLabel(receiptDestination(r))}
+                    </div>
+                  </td>
                   <td>{r.product?.name ?? '—'}</td>
                   <td style={{ textAlign: 'right' }}>{r.quantity}</td>
                   <td style={{ textAlign: 'right' }}>{fmt(r.unitCostSnapshot ?? 0)}</td>
@@ -394,6 +406,7 @@ export default function PurchaseMotherDetailsPage() {
               lineEdits={editLineEdits}
               onLineChange={onEditLineChange}
               warehouses={warehouses}
+              branches={branches}
               products={products}
               suppliers={suppliers}
             />

@@ -57,7 +57,7 @@ const SIDEBAR = [
   {
     label: 'Purchase', icon: ClipboardList, perm: 'inventory.view',
     children: [
-      { key: 'purchase-receive', label: 'Receive to warehouse', icon: PackagePlus, perm: 'inventory.adjust' },
+      { key: 'purchase-receive', label: 'Receive stock', icon: PackagePlus, perm: 'inventory.adjust' },
       { key: 'purchase-history', label: 'Receipt history', icon: History },
     ],
   },

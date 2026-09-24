@@ -30,6 +30,7 @@ model Branch {
   warehouses      Warehouse[]
   transfersFrom   StockTransfer[]   @relation("FromBranch")
   transfersTo     StockTransfer[]   @relation("ToBranch")
+  stockReceipts   WarehouseStockReceipt[]
   products        Product[]         @relation("ProductBranches")
   auditLogs       AuditLog[]
   createdBy       User?             @relation("BranchCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -74,9 +75,12 @@ model Tag {
 }
 
 // Log of goods received into a warehouse (purchase / intake) for audit and reporting
+// Destination is exactly one of warehouseId / branchId (enforced by a DB check
+// constraint); branch-direct purchases are admin-only and hit branch_inventory.
 model WarehouseStockReceipt {
   id                Int      @id @default(autoincrement())
-  warehouseId       Int
+  warehouseId       Int?
+  branchId          Int?
   productId         Int
   tagId             Int?
   quantity          Int
@@ -90,12 +94,14 @@ model WarehouseStockReceipt {
   receivedById      Int
   createdAt         DateTime @default(now())
 
-  warehouse  Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
-  product    Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
-  tag        Tag?      @relation(fields: [tagId], references: [id], onDelete: SetNull)
-  receivedBy User      @relation(fields: [receivedById], references: [id])
+  warehouse  Warehouse? @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  branch     Branch?    @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tag        Tag?       @relation(fields: [tagId], references: [id], onDelete: SetNull)
+  receivedBy User       @relation(fields: [receivedById], references: [id])
 
   @@index([warehouseId, createdAt])
+  @@index([branchId, createdAt])
   @@map("warehouse_stock_receipts")
 }
 

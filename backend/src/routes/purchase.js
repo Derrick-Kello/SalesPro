@@ -2,37 +2,10 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const transactionOptions = require("../prisma/transactionOptions");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
+const { logAudit } = require("../utils/auditLogger");
 
 const router = express.Router();
 router.use(authenticate, authorize("ADMIN", "MANAGER"));
-
-/** Same access rules as warehouse inventory routes */
-async function warehouseForUserOr404(req, res, idParam) {
-  const id = parseInt(idParam, 10);
-  if (!Number.isFinite(id)) {
-    res.status(400).json({ error: "Invalid warehouse id" });
-    return null;
-  }
-  const wh = await prisma.warehouse.findUnique({
-    where: { id },
-    include: { branch: { select: { id: true, name: true } } },
-  });
-  if (!wh) {
-    res.status(404).json({ error: "Warehouse not found" });
-    return null;
-  }
-  if (!wh.isActive) {
-    res.status(403).json({ error: "Warehouse is inactive" });
-    return null;
-  }
-  if (req.user.role === "ADMIN") return wh;
-  if (req.user.role === "MANAGER") {
-    if (wh.branchId != null && wh.branchId === req.user.branchId) return wh;
-    return void res.status(403).json({ error: "Not allowed for this warehouse" });
-  }
-  res.status(403).json({ error: "Insufficient permissions" });
-  return null;
-}
 
 const {
   validateReceiptTag,
@@ -46,10 +19,190 @@ function normalizePurchaseStatus(input, fallback = "UNPAID") {
   return PURCHASE_STATUSES.has(v) ? v : fallback;
 }
 
+function parseId(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/* ------------------------------------------------------------------ *
+ * Destinations
+ *
+ * A receipt lands in exactly one place: a warehouse (everyone who can
+ * reach this router) or a branch (ADMIN only). The DB enforces the
+ * "exactly one" rule with a check constraint; these helpers enforce who
+ * is allowed to touch which destination.
+ * ------------------------------------------------------------------ */
+
+function destKey(dest) {
+  return dest.branchId ? `branch:${dest.branchId}` : `warehouse:${dest.warehouseId}`;
+}
+
+function destOf(row) {
+  return {
+    warehouseId: row.warehouseId ?? null,
+    branchId: row.branchId ?? null,
+  };
+}
+
+async function warehouseDestination(req, res, id) {
+  const wh = await prisma.warehouse.findUnique({
+    where: { id },
+    include: { branch: { select: { id: true, name: true } } },
+  });
+  if (!wh) {
+    res.status(404).json({ error: "Warehouse not found" });
+    return null;
+  }
+  if (!wh.isActive) {
+    res.status(403).json({ error: "Warehouse is inactive" });
+    return null;
+  }
+  if (req.user.role === "ADMIN") {
+    return { warehouseId: wh.id, branchId: null, name: wh.name };
+  }
+  if (req.user.role === "MANAGER") {
+    if (wh.branchId != null && wh.branchId === req.user.branchId) {
+      return { warehouseId: wh.id, branchId: null, name: wh.name };
+    }
+    res.status(403).json({ error: "Not allowed for this warehouse" });
+    return null;
+  }
+  res.status(403).json({ error: "Insufficient permissions" });
+  return null;
+}
+
+async function branchDestination(req, res, id) {
+  if (req.user.role !== "ADMIN") {
+    res.status(403).json({ error: "Only an admin can record purchases directly to a branch" });
+    return null;
+  }
+  const branch = await prisma.branch.findUnique({ where: { id } });
+  if (!branch) {
+    res.status(404).json({ error: "Branch not found" });
+    return null;
+  }
+  if (!branch.isActive) {
+    res.status(403).json({ error: "Branch is inactive" });
+    return null;
+  }
+  return { warehouseId: null, branchId: branch.id, name: branch.name };
+}
+
+/**
+ * Resolve { warehouseId | branchId } from a request payload and check access.
+ * Returns null after sending the error response when the caller may not use it.
+ */
+async function destinationOr403(req, res, input) {
+  const whId = parseId(input?.warehouseId);
+  const brId = parseId(input?.branchId);
+
+  if (whId && brId) {
+    res.status(400).json({ error: "Choose either a warehouse or a branch, not both" });
+    return null;
+  }
+  if (!whId && !brId) {
+    res.status(400).json({ error: "warehouseId or branchId is required" });
+    return null;
+  }
+  return brId ? branchDestination(req, res, brId) : warehouseDestination(req, res, whId);
+}
+
+/** Access check for a destination already stored on a receipt row. */
+async function rowDestinationOr403(req, res, row) {
+  return destinationOr403(req, res, destOf(row));
+}
+
+async function applyStockImpact(tx, dest, productId, quantity, supplierTrim) {
+  if (dest.branchId) {
+    await tx.branchInventory.upsert({
+      where: { branchId_productId: { branchId: dest.branchId, productId } },
+      update: {
+        quantity: { increment: quantity },
+        supplier: supplierTrim,
+      },
+      create: {
+        branchId: dest.branchId,
+        productId,
+        quantity,
+        supplier: supplierTrim,
+      },
+    });
+    // Keep the branch catalogue in step with its stock, the same way transfers do.
+    await tx.product.update({
+      where: { id: productId },
+      data: { branches: { connect: { id: dest.branchId } } },
+    });
+    return;
+  }
+
+  await tx.warehouseInventory.upsert({
+    where: { warehouseId_productId: { warehouseId: dest.warehouseId, productId } },
+    update: {
+      quantity: { increment: quantity },
+      supplier: supplierTrim,
+    },
+    create: {
+      warehouseId: dest.warehouseId,
+      productId,
+      quantity,
+      supplier: supplierTrim,
+    },
+  });
+}
+
+/** Take stock back out of a destination, refusing to drive it negative. */
+async function reverseStockImpact(tx, dest, productId, quantity, failureLabel) {
+  if (quantity <= 0) return;
+
+  if (dest.branchId) {
+    const bi = await tx.branchInventory.findUnique({
+      where: { branchId_productId: { branchId: dest.branchId, productId } },
+      select: { quantity: true },
+    });
+    if (!bi || bi.quantity < quantity) {
+      const e = new Error(
+        `${failureLabel}: insufficient branch stock to reverse (${bi?.quantity ?? 0} on hand, need ${quantity}).`
+      );
+      e.status = 409;
+      throw e;
+    }
+    await tx.branchInventory.update({
+      where: { branchId_productId: { branchId: dest.branchId, productId } },
+      data: { quantity: { decrement: quantity } },
+    });
+    return;
+  }
+
+  const wi = await tx.warehouseInventory.findUnique({
+    where: { warehouseId_productId: { warehouseId: dest.warehouseId, productId } },
+    select: { quantity: true },
+  });
+  if (!wi || wi.quantity < quantity) {
+    const e = new Error(
+      `${failureLabel}: insufficient warehouse stock to reverse (${wi?.quantity ?? 0} on hand, need ${quantity}).`
+    );
+    e.status = 409;
+    throw e;
+  }
+  await tx.warehouseInventory.update({
+    where: { warehouseId_productId: { warehouseId: dest.warehouseId, productId } },
+    data: { quantity: { decrement: quantity } },
+  });
+}
+
+const RECEIPT_INCLUDE = {
+  product: { select: { id: true, name: true, category: true, costPrice: true } },
+  warehouse: { select: { id: true, name: true, location: true, branchId: true } },
+  branch: { select: { id: true, name: true, location: true } },
+  receivedBy: { select: { id: true, fullName: true } },
+  tag: { select: { id: true, name: true, group: true } },
+};
+
 /**
  * Inventory + receipt in one transaction (supplier required — trimmed non-empty).
  */
-async function executeReceive(tx, whId, productId, quantity, supplierTrim, note, userId, tagRef) {
+async function executeReceive(tx, dest, productId, quantity, supplierTrim, note, userId, tagRef) {
   const product = await tx.product.findUnique({ where: { id: productId } });
   if (!product) {
     const e = new Error("Product not found");
@@ -88,19 +241,7 @@ async function executeReceive(tx, whId, productId, quantity, supplierTrim, note,
   const unitCost = product.costPrice || 0;
   const lineValue = quantity * unitCost;
 
-  await tx.warehouseInventory.upsert({
-    where: { warehouseId_productId: { warehouseId: whId, productId } },
-    update: {
-      quantity: { increment: quantity },
-      supplier: supplierTrim,
-    },
-    create: {
-      warehouseId: whId,
-      productId,
-      quantity,
-      supplier: supplierTrim,
-    },
-  });
+  await applyStockImpact(tx, dest, productId, quantity, supplierTrim);
 
   if (receiptTagId) {
     await incrementTrackedTagQty(tx, productId, receiptTagId, quantity);
@@ -112,7 +253,8 @@ async function executeReceive(tx, whId, productId, quantity, supplierTrim, note,
   );
   const receipt = await tx.warehouseStockReceipt.create({
     data: {
-      warehouseId: whId,
+      warehouseId: dest.warehouseId,
+      branchId: dest.branchId,
       productId,
       tagId: receiptTagId,
       quantity,
@@ -125,59 +267,72 @@ async function executeReceive(tx, whId, productId, quantity, supplierTrim, note,
       note: note && String(note).trim() ? String(note).trim() : null,
       receivedById: userId,
     },
-    include: {
-      product: { select: { id: true, name: true, category: true, costPrice: true } },
-      warehouse: { select: { id: true, name: true, branchId: true } },
-      receivedBy: { select: { id: true, fullName: true } },
-      tag: { select: { id: true, name: true, group: true } },
-    },
+    include: RECEIPT_INCLUDE,
   });
 
+  if (dest.branchId) {
+    const updatedBi = await tx.branchInventory.findUnique({
+      where: { branchId_productId: { branchId: dest.branchId, productId } },
+      include: {
+        product: { select: { id: true, name: true, category: true, costPrice: true } },
+        branch: { select: { id: true, name: true } },
+      },
+    });
+    return { receipt, branchInventory: updatedBi, warehouseInventory: null };
+  }
+
   const updatedWi = await tx.warehouseInventory.findUnique({
-    where: { warehouseId_productId: { warehouseId: whId, productId } },
+    where: { warehouseId_productId: { warehouseId: dest.warehouseId, productId } },
     include: {
       product: { select: { id: true, name: true, category: true, costPrice: true } },
       warehouse: { select: { id: true, name: true } },
     },
   });
 
-  return { receipt, warehouseInventory: updatedWi };
+  return { receipt, warehouseInventory: updatedWi, branchInventory: null };
+}
+
+function auditReceipt(req, dest, payload) {
+  logAudit(req, {
+    action: dest.branchId ? "RECEIVE_PURCHASE_TO_BRANCH" : "RECEIVE_PURCHASE_TO_WAREHOUSE",
+    entity: "PurchaseReceipt",
+    entityId: payload.entityId,
+    details: { destination: destKey(dest), ...payload.details },
+    branchId: dest.branchId ?? undefined,
+  });
 }
 
 /**
- * Receive goods into warehouse inventory + immutable receipt row (Purchase flow).
+ * Receive goods into a warehouse or (admin only) straight into a branch,
+ * plus an immutable receipt row (Purchase flow).
  */
 router.post(
   "/warehouse-receipts",
   checkPermission("inventory.adjust"),
   async (req, res) => {
-    const { warehouseId, productId, quantity, supplier, note, tagId, tagName, isPaid, paymentStatus } = req.body;
+    const { warehouseId, branchId, productId, quantity, supplier, note, tagId, tagName, isPaid, paymentStatus } =
+      req.body;
 
-    const whId =
-      warehouseId !== undefined && warehouseId !== ""
-        ? parseInt(warehouseId, 10)
-        : null;
-    const pid =
-      productId !== undefined && productId !== "" ? parseInt(productId, 10) : null;
+    const pid = parseId(productId);
     const qty = quantity !== undefined && quantity !== "" ? parseInt(quantity, 10) : NaN;
     const supplierTrim = supplier != null ? String(supplier).trim() : "";
 
-    if (!Number.isFinite(whId) || !Number.isFinite(pid) || !Number.isFinite(qty) || qty <= 0) {
+    if (!pid || !Number.isFinite(qty) || qty <= 0) {
       return res.status(400).json({
-        error: "warehouseId, productId, and quantity (positive integer) are required",
+        error: "productId and quantity (positive integer) are required",
       });
     }
     if (!supplierTrim) {
       return res.status(400).json({ error: "Supplier is required" });
     }
 
-    const wh = await warehouseForUserOr404(req, res, String(whId));
-    if (!wh) return;
+    const dest = await destinationOr403(req, res, { warehouseId, branchId });
+    if (!dest) return;
 
     try {
       const result = await prisma.$transaction(
         (tx) =>
-          executeReceive(tx, whId, pid, qty, supplierTrim, note, req.user.id, {
+          executeReceive(tx, dest, pid, qty, supplierTrim, note, req.user.id, {
             tagId,
             tagName,
             isPaid: Boolean(isPaid),
@@ -185,6 +340,10 @@ router.post(
           }),
         transactionOptions
       );
+      auditReceipt(req, dest, {
+        entityId: result.receipt.id,
+        details: { productId: pid, quantity: qty, supplier: supplierTrim },
+      });
       res.status(201).json(result);
     } catch (err) {
       console.error("[POST /purchase/warehouse-receipts]", err);
@@ -199,27 +358,20 @@ router.post(
 
 /**
  * Bulk receive (same validations; supplier required on every line).
- * Body: { warehouseId, lines: [{ productId?, barcode?, quantity, supplier, note? }] }
+ * Body: { warehouseId | branchId, lines: [{ productId?, barcode?, quantity, supplier, note? }] }
  */
 router.post(
   "/warehouse-receipts/bulk",
   checkPermission("inventory.adjust"),
   async (req, res) => {
-    const { warehouseId, lines } = req.body;
-    const whId =
-      warehouseId !== undefined && warehouseId !== ""
-        ? parseInt(warehouseId, 10)
-        : null;
+    const { warehouseId, branchId, lines } = req.body;
 
-    if (!Number.isFinite(whId) || whId <= 0) {
-      return res.status(400).json({ error: "warehouseId is required" });
-    }
     if (!Array.isArray(lines) || lines.length === 0) {
       return res.status(400).json({ error: "lines must be a non-empty array" });
     }
 
-    const wh = await warehouseForUserOr404(req, res, String(whId));
-    if (!wh) return;
+    const dest = await destinationOr403(req, res, { warehouseId, branchId });
+    if (!dest) return;
 
     const success = [];
     const errors = [];
@@ -240,12 +392,7 @@ router.post(
         continue;
       }
 
-      let pid =
-        raw?.productId != null && raw.productId !== ""
-          ? parseInt(raw.productId, 10)
-          : raw?.product_id != null && raw.product_id !== ""
-            ? parseInt(raw.product_id, 10)
-            : NaN;
+      let pid = parseId(raw?.productId) ?? parseId(raw?.product_id);
 
       const bc =
         raw?.barcode != null && raw.barcode !== ""
@@ -253,7 +400,7 @@ router.post(
           : null;
 
       try {
-        if (!Number.isFinite(pid) || pid <= 0) {
+        if (!pid) {
           if (!bc) {
             errors.push({
               line: lineNum,
@@ -273,7 +420,7 @@ router.post(
           (tx) =>
             executeReceive(
               tx,
-              whId,
+              dest,
               pid,
               qty,
               supplierTrim,
@@ -297,8 +444,20 @@ router.post(
       }
     }
 
+    if (success.length) {
+      auditReceipt(req, dest, {
+        entityId: success.map((s) => s.receiptId).join(","),
+        details: {
+          createdCount: success.length,
+          failedCount: errors.length,
+          quantity: lines.reduce((sum, l) => sum + (parseInt(l?.quantity, 10) || 0), 0),
+        },
+      });
+    }
+
     res.json({
-      warehouseId: whId,
+      warehouseId: dest.warehouseId,
+      branchId: dest.branchId,
       createdCount: success.length,
       failedCount: errors.length,
       success,
@@ -307,19 +466,44 @@ router.post(
   }
 );
 
+/** Flat shape the UI can render without caring which destination a row used. */
+function withDestination(row, branchNameById) {
+  const destination = row.branchId
+    ? {
+        type: "BRANCH",
+        id: row.branchId,
+        name: row.branch?.name ?? null,
+        branchId: row.branchId,
+        branchName: row.branch?.name ?? null,
+      }
+    : {
+        type: "WAREHOUSE",
+        id: row.warehouseId,
+        name: row.warehouse?.name ?? null,
+        branchId: row.warehouse?.branchId ?? null,
+        branchName: row.warehouse?.branchId
+          ? branchNameById[row.warehouse.branchId] ?? null
+          : null,
+      };
+
+  return {
+    ...row,
+    warehouse: row.warehouse
+      ? { ...row.warehouse, branchName: destination.branchName }
+      : null,
+    destination,
+  };
+}
+
 /**
- * List receipt lines (newest first). Managers scoped to warehouses on their branch.
+ * List receipt lines (newest first). Managers see their own branch's receipts
+ * and the warehouses sitting on that branch.
  */
 router.get("/warehouse-receipts", async (req, res) => {
   try {
-    const warehouseIdParam =
-      req.query.warehouseId != null && req.query.warehouseId !== ""
-        ? parseInt(req.query.warehouseId, 10)
-        : null;
-    const productIdParam =
-      req.query.productId != null && req.query.productId !== ""
-        ? parseInt(req.query.productId, 10)
-        : null;
+    const warehouseIdParam = parseId(req.query.warehouseId);
+    const branchIdParam = parseId(req.query.branchId);
+    const productIdParam = parseId(req.query.productId);
     const { startDate, endDate } = req.query;
 
     const andClauses = [];
@@ -333,18 +517,16 @@ router.get("/warehouse-receipts", async (req, res) => {
       }
       andClauses.push({ createdAt });
     }
-    if (!Number.isNaN(warehouseIdParam) && warehouseIdParam !== null && warehouseIdParam > 0) {
-      andClauses.push({ warehouseId: warehouseIdParam });
-    }
-    if (!Number.isNaN(productIdParam) && productIdParam !== null && productIdParam > 0) {
-      andClauses.push({ productId: productIdParam });
-    }
+    if (warehouseIdParam) andClauses.push({ warehouseId: warehouseIdParam });
+    if (branchIdParam) andClauses.push({ branchId: branchIdParam });
+    if (productIdParam) andClauses.push({ productId: productIdParam });
 
     if (req.user.role === "MANAGER" && req.user.branchId) {
       andClauses.push({
-        warehouse: {
-          branchId: req.user.branchId,
-        },
+        OR: [
+          { warehouse: { branchId: req.user.branchId } },
+          { branchId: req.user.branchId },
+        ],
       });
     }
 
@@ -357,12 +539,15 @@ router.get("/warehouse-receipts", async (req, res) => {
       include: {
         product: { select: { id: true, name: true, category: true, costPrice: true } },
         warehouse: { select: { id: true, name: true, location: true, branchId: true } },
+        branch: { select: { id: true, name: true, location: true } },
         receivedBy: { select: { id: true, fullName: true } },
         tag: { select: { id: true, name: true } },
       },
     });
 
-    const branchIds = [...new Set(rows.map((r) => r.warehouse.branchId).filter(Boolean))];
+    const branchIds = [
+      ...new Set(rows.map((r) => r.warehouse?.branchId).filter(Boolean)),
+    ];
     const branches =
       branchIds.length > 0
         ? await prisma.branch.findMany({
@@ -372,70 +557,12 @@ router.get("/warehouse-receipts", async (req, res) => {
         : [];
     const branchMap = Object.fromEntries(branches.map((b) => [b.id, b.name]));
 
-    const json = rows.map((r) => ({
-      ...r,
-      warehouse: {
-        ...r.warehouse,
-        branchName: r.warehouse.branchId ? branchMap[r.warehouse.branchId] ?? null : null,
-      },
-    }));
-
-    res.json(json);
+    res.json(rows.map((r) => withDestination(r, branchMap)));
   } catch (err) {
     console.error("[GET /purchase/warehouse-receipts]", err);
     res.status(500).json({ error: "Could not load purchase history" });
   }
 });
-
-async function reverseReceiptStockImpact(tx, row) {
-  const wi = await tx.warehouseInventory.findUnique({
-    where: {
-      warehouseId_productId: {
-        warehouseId: row.warehouseId,
-        productId: row.productId,
-      },
-    },
-    select: { quantity: true },
-  });
-  if (!wi || wi.quantity < row.quantity) {
-    const e = new Error(
-      `Cannot update receipt #${row.id}: insufficient warehouse stock to reverse (${wi?.quantity ?? 0} on hand, need ${row.quantity}).`
-    );
-    e.status = 409;
-    throw e;
-  }
-  await tx.warehouseInventory.update({
-    where: {
-      warehouseId_productId: {
-        warehouseId: row.warehouseId,
-        productId: row.productId,
-      },
-    },
-    data: { quantity: { decrement: row.quantity } },
-  });
-  if (row.tagId) {
-    await decrementTrackedTagQty(tx, row.productId, row.tagId, row.quantity);
-  }
-}
-
-async function applyReceiptStockImpact(tx, { warehouseId, productId, quantity, tagId, supplierTrim }) {
-  await tx.warehouseInventory.upsert({
-    where: { warehouseId_productId: { warehouseId, productId } },
-    update: {
-      quantity: { increment: quantity },
-      supplier: supplierTrim,
-    },
-    create: {
-      warehouseId,
-      productId,
-      quantity,
-      supplier: supplierTrim,
-    },
-  });
-  if (tagId) {
-    await incrementTrackedTagQty(tx, productId, tagId, quantity);
-  }
-}
 
 async function resolveReceiptTagId(tx, productId, { tagId, tagName }, userId) {
   if (tagId != null && tagId !== "") {
@@ -461,6 +588,23 @@ async function resolveReceiptTagId(tx, productId, { tagId, tagName }, userId) {
   return null;
 }
 
+/**
+ * Work out the destination a patch is asking for. Returns the row's own
+ * destination when the patch does not mention one.
+ */
+function patchedDestination(row, patch) {
+  const hasWarehouse = patch.warehouseId !== undefined && patch.warehouseId !== null && patch.warehouseId !== "";
+  const hasBranch = patch.branchId !== undefined && patch.branchId !== null && patch.branchId !== "";
+  if (hasWarehouse && hasBranch) {
+    const e = new Error("Choose either a warehouse or a branch, not both");
+    e.status = 400;
+    throw e;
+  }
+  if (hasBranch) return { warehouseId: null, branchId: parseId(patch.branchId) };
+  if (hasWarehouse) return { warehouseId: parseId(patch.warehouseId), branchId: null };
+  return destOf(row);
+}
+
 async function updateReceiptInTransaction(tx, row, patch, userId) {
   const supplierTrim =
     patch.supplier !== undefined
@@ -474,26 +618,21 @@ async function updateReceiptInTransaction(tx, row, patch, userId) {
     throw e;
   }
 
-  const newWarehouseId =
-    patch.warehouseId != null && patch.warehouseId !== ""
-      ? parseInt(patch.warehouseId, 10)
-      : row.warehouseId;
-  const newProductId =
-    patch.productId != null && patch.productId !== ""
-      ? parseInt(patch.productId, 10)
-      : row.productId;
+  const oldDest = destOf(row);
+  const newDest = patchedDestination(row, patch);
+  const newProductId = parseId(patch.productId) ?? row.productId;
   const newQty =
     patch.quantity != null && patch.quantity !== ""
       ? parseInt(patch.quantity, 10)
       : row.quantity;
 
   if (
-    !Number.isFinite(newWarehouseId) ||
-    !Number.isFinite(newProductId) ||
+    (!newDest.warehouseId && !newDest.branchId) ||
+    !newProductId ||
     !Number.isFinite(newQty) ||
     newQty <= 0
   ) {
-    const e = new Error("Warehouse, product, and positive quantity are required");
+    const e = new Error("Destination, product, and positive quantity are required");
     e.status = 400;
     throw e;
   }
@@ -511,7 +650,7 @@ async function updateReceiptInTransaction(tx, row, patch, userId) {
   }
 
   const stockChanged =
-    newWarehouseId !== row.warehouseId ||
+    destKey(newDest) !== destKey(oldDest) ||
     newProductId !== row.productId ||
     newQty !== row.quantity;
 
@@ -526,14 +665,14 @@ async function updateReceiptInTransaction(tx, row, patch, userId) {
   }
 
   if (stockChanged) {
-    await reverseReceiptStockImpact(tx, row);
-    await applyReceiptStockImpact(tx, {
-      warehouseId: newWarehouseId,
-      productId: newProductId,
-      quantity: newQty,
-      tagId: newTagId,
-      supplierTrim,
-    });
+    await reverseStockImpact(tx, oldDest, row.productId, row.quantity, `Cannot update receipt #${row.id}`);
+    if (row.tagId) {
+      await decrementTrackedTagQty(tx, row.productId, row.tagId, row.quantity);
+    }
+    await applyStockImpact(tx, newDest, newProductId, newQty, supplierTrim);
+    if (newTagId) {
+      await incrementTrackedTagQty(tx, newProductId, newTagId, newQty);
+    }
   }
 
   const unitCost = product.costPrice || 0;
@@ -544,7 +683,8 @@ async function updateReceiptInTransaction(tx, row, patch, userId) {
   const isPaid = paymentStatus === "PAID";
 
   const data = {
-    warehouseId: newWarehouseId,
+    warehouseId: newDest.warehouseId,
+    branchId: newDest.branchId,
     productId: newProductId,
     quantity: newQty,
     unitCostSnapshot: unitCost,
@@ -576,22 +716,18 @@ router.patch("/warehouse-receipts/bulk-edit", checkPermission("inventory.adjust"
     if (linePatches.length) {
       const work = [];
       for (const patch of linePatches) {
-        const id = parseInt(patch.id, 10);
-        if (!Number.isFinite(id) || id <= 0) continue;
-        const row = await prisma.warehouseStockReceipt.findUnique({
-          where: { id },
-          include: { tag: { select: { id: true, name: true } } },
-        });
+        const id = parseId(patch.id);
+        if (!id) continue;
+        const row = await prisma.warehouseStockReceipt.findUnique({ where: { id } });
         if (!row) return res.status(404).json({ error: `Receipt #${id} not found` });
-        const wh = await warehouseForUserOr404(req, res, String(row.warehouseId));
-        if (!wh) return;
-        const targetWh =
-          patch.warehouseId != null && patch.warehouseId !== ""
-            ? String(patch.warehouseId)
-            : String(row.warehouseId);
-        if (targetWh !== String(row.warehouseId)) {
-          const wh2 = await warehouseForUserOr404(req, res, targetWh);
-          if (!wh2) return;
+
+        // Both ends of a move must be reachable by this user.
+        const currentDest = await rowDestinationOr403(req, res, row);
+        if (!currentDest) return;
+        const targetDest = patchedDestination(row, patch);
+        if (destKey(targetDest) !== destKey(destOf(row))) {
+          const allowed = await destinationOr403(req, res, targetDest);
+          if (!allowed) return;
         }
         work.push({ row, patch });
       }
@@ -609,8 +745,8 @@ router.patch("/warehouse-receipts/bulk-edit", checkPermission("inventory.adjust"
       where: { id: { in: ids } },
     });
     for (const r of rows) {
-      const wh = await warehouseForUserOr404(req, res, String(r.warehouseId));
-      if (!wh) return;
+      const dest = await rowDestinationOr403(req, res, r);
+      if (!dest) return;
     }
 
     const data = {};
@@ -643,12 +779,12 @@ router.post("/warehouse-receipts/bulk-payment", checkPermission("inventory.adjus
   try {
     const rows = await prisma.warehouseStockReceipt.findMany({
       where: { id: { in: ids } },
-      select: { id: true, warehouseId: true },
+      select: { id: true, warehouseId: true, branchId: true },
     });
     for (const r of rows) {
       // eslint-disable-next-line no-await-in-loop
-      const wh = await warehouseForUserOr404(req, res, String(r.warehouseId));
-      if (!wh) return;
+      const dest = await rowDestinationOr403(req, res, r);
+      if (!dest) return;
     }
     await prisma.warehouseStockReceipt.updateMany({
       where: { id: { in: ids } },
@@ -673,32 +809,27 @@ router.post("/warehouse-receipts/bulk-return", checkPermission("inventory.adjust
   try {
     const rows = await prisma.warehouseStockReceipt.findMany({
       where: { id: { in: ids } },
-      include: { warehouse: { select: { id: true } } },
     });
+    if (!rows.length) return res.status(404).json({ error: "No receipts found" });
+
+    for (const r of rows) {
+      // eslint-disable-next-line no-await-in-loop
+      const dest = await rowDestinationOr403(req, res, r);
+      if (!dest) return;
+    }
 
     await prisma.$transaction(async (tx) => {
       for (const r of rows) {
-        const wh = await warehouseForUserOr404(req, res, String(r.warehouseId));
-        if (!wh) throw new Error("Forbidden");
         if (r.quantity <= 0) continue;
+        const dest = destOf(r);
 
-        const wi = await tx.warehouseInventory.findUnique({
-          where: { warehouseId_productId: { warehouseId: r.warehouseId, productId: r.productId } },
-          select: { quantity: true },
-        });
-        if (!wi || wi.quantity < r.quantity) {
-          const e = new Error(`Insufficient stock to return receipt #${r.id}`);
-          e.status = 409;
-          throw e;
-        }
-        await tx.warehouseInventory.update({
-          where: { warehouseId_productId: { warehouseId: r.warehouseId, productId: r.productId } },
-          data: { quantity: { decrement: r.quantity } },
-        });
+        await reverseStockImpact(tx, dest, r.productId, r.quantity, `Cannot return receipt #${r.id}`);
         if (r.tagId) await decrementTrackedTagQty(tx, r.productId, r.tagId, r.quantity);
+
         await tx.warehouseStockReceipt.create({
           data: {
-            warehouseId: r.warehouseId,
+            warehouseId: dest.warehouseId,
+            branchId: dest.branchId,
             productId: r.productId,
             tagId: r.tagId,
             quantity: -Math.abs(r.quantity),
@@ -720,35 +851,20 @@ router.post("/warehouse-receipts/bulk-return", checkPermission("inventory.adjust
     res.json({ returned: ids.length });
   } catch (err) {
     console.error("[POST /purchase/warehouse-receipts/bulk-return]", err);
-    res.status(err.status || 500).json({ error: err.message || "Could not return purchases" });
+    const status = err.status || 500;
+    if (status >= 500) return res.status(500).json({ error: "Could not return purchases" });
+    return res.status(status).json({ error: err.message || "Could not return purchases" });
   }
 });
 
 async function deleteReceiptInTransaction(tx, row) {
-  const wi = await tx.warehouseInventory.findUnique({
-    where: {
-      warehouseId_productId: {
-        warehouseId: row.warehouseId,
-        productId: row.productId,
-      },
-    },
-    select: { quantity: true },
-  });
-  if (!wi || wi.quantity < row.quantity) {
-    const e = new Error(`Cannot delete receipt #${row.id}: insufficient warehouse stock to reverse.`);
-    e.status = 409;
-    throw e;
-  }
-
-  await tx.warehouseInventory.update({
-    where: {
-      warehouseId_productId: {
-        warehouseId: row.warehouseId,
-        productId: row.productId,
-      },
-    },
-    data: { quantity: { decrement: row.quantity } },
-  });
+  await reverseStockImpact(
+    tx,
+    destOf(row),
+    row.productId,
+    row.quantity,
+    `Cannot delete receipt #${row.id}`
+  );
 
   if (row.tagId) {
     await decrementTrackedTagQty(tx, row.productId, row.tagId, row.quantity);
@@ -767,6 +883,7 @@ router.post("/warehouse-receipts/bulk-delete", checkPermission("inventory.adjust
       select: {
         id: true,
         warehouseId: true,
+        branchId: true,
         productId: true,
         quantity: true,
         tagId: true,
@@ -776,8 +893,8 @@ router.post("/warehouse-receipts/bulk-delete", checkPermission("inventory.adjust
 
     for (const r of rows) {
       // eslint-disable-next-line no-await-in-loop
-      const wh = await warehouseForUserOr404(req, res, String(r.warehouseId));
-      if (!wh) return;
+      const dest = await rowDestinationOr403(req, res, r);
+      if (!dest) return;
     }
 
     await prisma.$transaction(async (tx) => {
@@ -796,14 +913,14 @@ router.post("/warehouse-receipts/bulk-delete", checkPermission("inventory.adjust
 });
 
 /**
- * Delete one warehouse receipt line and reverse its stock impact.
+ * Delete one receipt line and reverse its stock impact.
  */
 router.delete(
   "/warehouse-receipts/:id",
   checkPermission("inventory.adjust"),
   async (req, res) => {
-    const id = parseInt(req.params.id, 10);
-    if (!Number.isFinite(id) || id <= 0) {
+    const id = parseId(req.params.id);
+    if (!id) {
       return res.status(400).json({ error: "Invalid receipt id" });
     }
 
@@ -812,6 +929,7 @@ router.delete(
       select: {
         id: true,
         warehouseId: true,
+        branchId: true,
         productId: true,
         quantity: true,
         tagId: true,
@@ -819,8 +937,8 @@ router.delete(
     });
     if (!row) return res.status(404).json({ error: "Receipt not found" });
 
-    const wh = await warehouseForUserOr404(req, res, String(row.warehouseId));
-    if (!wh) return;
+    const dest = await rowDestinationOr403(req, res, row);
+    if (!dest) return;
 
     try {
       await prisma.$transaction(

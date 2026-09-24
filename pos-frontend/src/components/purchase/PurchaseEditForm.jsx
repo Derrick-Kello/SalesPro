@@ -1,12 +1,13 @@
 import { useMemo } from 'react'
 import { productDisplayName } from '../../utils/productDisplay'
+import { destValue, receiptDestValue } from '../../utils/purchaseDestination'
 
 const PAYMENT_OPTS = ['UNPAID', 'PARTIAL', 'PAID']
 
 function lineFromReceipt(r) {
   return {
     id: r.id,
-    warehouseId: String(r.warehouseId ?? r.warehouse?.id ?? ''),
+    destination: receiptDestValue(r),
     productId: String(r.productId ?? r.product?.id ?? ''),
     quantity: String(r.quantity ?? ''),
     supplier: r.supplier || '',
@@ -22,6 +23,7 @@ export default function PurchaseEditForm({
   lineEdits,
   onLineChange,
   warehouses = [],
+  branches = [],
   products = [],
   suppliers = [],
 }) {
@@ -31,6 +33,15 @@ export default function PurchaseEditForm({
   const activeProducts = useMemo(
     () => products.filter((p) => p.isActive !== false),
     [products]
+  )
+  const warehouseOptions = useMemo(
+    () => warehouses.filter((w) => w.isActive !== false),
+    [warehouses]
+  )
+  // Empty for non-admins: the caller only hands over branches when the API allows them.
+  const branchOptions = useMemo(
+    () => branches.filter((b) => b.isActive !== false),
+    [branches]
   )
 
   if (!list.length) {
@@ -53,18 +64,29 @@ export default function PurchaseEditForm({
             </div>
             <div className="form-row">
               <div className="form-group">
-                <label>Warehouse *</label>
+                <label>Destination *</label>
                 <select
-                  value={ed.warehouseId}
-                  onChange={(e) => onLineChange(idx, 'warehouseId', e.target.value)}
+                  value={ed.destination}
+                  onChange={(e) => onLineChange(idx, 'destination', e.target.value)}
                 >
-                  <option value="">Select warehouse</option>
-                  {warehouses.filter((w) => w.isActive !== false).map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
-                      {w.branch?.name ? ` · ${w.branch.name}` : ''}
-                    </option>
-                  ))}
+                  <option value="">Select destination</option>
+                  <optgroup label="Warehouses">
+                    {warehouseOptions.map((w) => (
+                      <option key={`wh-${w.id}`} value={destValue('WAREHOUSE', w.id)}>
+                        {w.name}
+                        {w.branch?.name ? ` · ${w.branch.name}` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {branchOptions.length > 0 && (
+                    <optgroup label="Branches (direct)">
+                      {branchOptions.map((b) => (
+                        <option key={`br-${b.id}`} value={destValue('BRANCH', b.id)}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
               <div className="form-group">
@@ -146,8 +168,8 @@ export default function PurchaseEditForm({
               />
             </div>
             <p style={{ margin: '10px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
-              Unit cost is taken from the product at save time. Changing warehouse, product, or quantity
-              adjusts warehouse stock automatically.
+              Unit cost is taken from the product at save time. Changing destination, product, or quantity
+              moves the stock to match automatically.
             </p>
           </div>
         )

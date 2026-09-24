@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
 import { api } from '../../api/client'
+import { useAuth } from '../../context/AuthContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { useAsync } from '../../hooks/useAsync'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
@@ -7,6 +8,7 @@ import { SaveBtn } from '../LoadingRow'
 import { PackagePlus, FileUp, ChevronDown } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { productDisplayName } from '../../utils/productDisplay'
+import { destPayload, destValue, parseDestValue } from '../../utils/purchaseDestination'
 
 function sheetRowsToBulkLines(rows) {
   const out = []
@@ -41,14 +43,18 @@ function sheetRowsToBulkLines(rows) {
 
 export default function PurchaseReceive() {
   const { fmt } = useCurrency()
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'ADMIN'
   const csvRef = useRef(null)
   const productComboRef = useRef(null)
   const productSearchInputRef = useRef(null)
 
   const [warehouses, setWarehouses] = useState([])
+  const [branches, setBranches] = useState([])
   const [products, setProducts] = useState([])
   const [suppliers, setSuppliers] = useState([])
-  const [warehouseId, setWarehouseId] = useState('')
+  // "wh:3" / "br:2" — one dropdown covering both destinations
+  const [destination, setDestination] = useState('')
   const [productId, setProductId] = useState('')
   const [productSearch, setProductSearch] = useState('')
   const [productDropdownOpen, setProductDropdownOpen] = useState(false)
@@ -112,6 +118,8 @@ export default function PurchaseReceive() {
     (sum, r) => sum + (parseInt(r.quantity, 10) || 0),
     0
   )
+  const isBranchDestination = parseDestValue(destination)?.branchId != null
+  const destinationWord = isBranchDestination ? 'branch' : 'warehouse'
   const previewQty = newVariantRows.length ? subVariantQtyTotal : parseInt(quantity, 10) || 0
   const previewLine =
     selected && previewQty > 0 ? previewQty * (selected.costPrice || 0) : 0
@@ -119,18 +127,22 @@ export default function PurchaseReceive() {
   async function load() {
     setLoading(true)
     try {
-      const [wh, pr, sp] = await Promise.all([
+      const [wh, pr, sp, br] = await Promise.all([
         api.get('/warehouses'),
         api.get('/products'),
         api.get('/suppliers'),
+        // Receiving straight into a branch is admin-only, so only admins need the list
+        isAdmin ? api.get('/branches').catch(() => []) : Promise.resolve([]),
       ])
       setWarehouses(wh.filter((w) => w.isActive !== false))
       setProducts(pr)
       setSuppliers(Array.isArray(sp) ? sp : [])
+      setBranches(Array.isArray(br) ? br.filter((b) => b.isActive !== false) : [])
     } catch {
       setWarehouses([])
       setProducts([])
       setSuppliers([])
+      setBranches([])
     } finally {
       setLoading(false)
     }
@@ -164,8 +176,8 @@ export default function PurchaseReceive() {
     e.preventDefault()
     setSaveErr('')
     setLastSuccess(null)
-    if (!warehouseId || !productId) {
-      setSaveErr('Warehouse and product are required')
+    if (!destination || !productId) {
+      setSaveErr('Destination and product are required')
       return
     }
     const sup = supplier.trim()
@@ -174,7 +186,8 @@ export default function PurchaseReceive() {
       return
     }
     await runSave(async () => {
-      const wh = parseInt(warehouseId, 10)
+      const dest = destPayload(destination)
+      if (!dest) throw new Error('Select a destination')
       const pid = parseInt(productId, 10)
       const hasSubVariants = newVariantRows.length > 0
       const baseQty = parseInt(quantity, 10)
@@ -238,7 +251,7 @@ export default function PurchaseReceive() {
         })
       }
       const res = await api.post('/purchase/warehouse-receipts/bulk', {
-        warehouseId: wh,
+        ...dest,
         lines,
       })
       const qtyAdded = lines.reduce((s, l) => s + l.quantity, 0)
@@ -314,8 +327,9 @@ export default function PurchaseReceive() {
   async function submitPendingBulk() {
     setBulkMsg(null)
     setBulkErr('')
-    if (!warehouseId) {
-      setBulkErr('Select a warehouse first.')
+    const dest = destPayload(destination)
+    if (!dest) {
+      setBulkErr('Select a destination first.')
       return
     }
     if (!pendingBulkLines.length) return
@@ -334,7 +348,7 @@ export default function PurchaseReceive() {
       })
 
       const res = await api.post('/purchase/warehouse-receipts/bulk', {
-        warehouseId: parseInt(warehouseId, 10),
+        ...dest,
         lines,
       })
 
@@ -374,13 +388,20 @@ export default function PurchaseReceive() {
   return (
     <div>
       <div className="section-header">
-        <h2>Purchase — Receive to warehouse</h2>
+        <h2>Purchase — Receive stock</h2>
       </div>
 
       <p style={{ color: 'var(--text-muted)', fontSize: 14, maxWidth: 720, lineHeight: 1.5, marginBottom: 20 }}>
-        Record stock entering a warehouse ledger. Each save creates a receipt line and updates warehouse
-        quantities — <strong>supplier is required</strong> for every line. Branch stock only changes via{' '}
-        <strong>Transfers</strong>.
+        Record stock entering a warehouse ledger. Each save creates a receipt line and updates that
+        destination's quantities — <strong>supplier is required</strong> for every line.{' '}
+        {isAdmin ? (
+          <>
+            Admins can also receive a purchase <strong>straight into a branch</strong>, which adds to
+            branch stock without a transfer.
+          </>
+        ) : (
+          <>Branch stock only changes via <strong>Transfers</strong>.</>
+        )}
       </p>
 
       {loading && <p style={{ color: 'var(--text-muted)' }}>Loading…</p>}
@@ -402,20 +423,38 @@ export default function PurchaseReceive() {
             </p>
             <form onSubmit={submit}>
               <div className="form-group">
-                <label>Warehouse *</label>
+                <label>Destination *</label>
                 <select
-                  value={warehouseId}
-                  onChange={(e) => setWarehouseId(e.target.value)}
+                  value={destination}
+                  onChange={(e) => setDestination(e.target.value)}
                   required
                 >
-                  <option value="">Select warehouse</option>
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
-                      {w.branch?.name ? ` · ${w.branch.name}` : ''}
-                    </option>
-                  ))}
+                  <option value="">Select destination</option>
+                  <optgroup label="Warehouses">
+                    {warehouses.map((w) => (
+                      <option key={`wh-${w.id}`} value={destValue('WAREHOUSE', w.id)}>
+                        {w.name}
+                        {w.branch?.name ? ` · ${w.branch.name}` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {isAdmin && branches.length > 0 && (
+                    <optgroup label="Branches (direct)">
+                      {branches.map((b) => (
+                        <option key={`br-${b.id}`} value={destValue('BRANCH', b.id)}>
+                          {b.name}
+                          {b.location ? ` · ${b.location}` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
+                {isBranchDestination && (
+                  <small style={{ color: 'var(--text-muted)' }}>
+                    Goes straight into branch stock — sellable at the register right away, with no
+                    transfer step.
+                  </small>
+                )}
               </div>
               <div className="form-group">
                 <label>Product *</label>
@@ -621,7 +660,7 @@ export default function PurchaseReceive() {
                   {lastSuccess.receipt ? (
                     <>
                       Saved receipt #{lastSuccess.receipt.id} — added{' '}
-                      <strong>{lastSuccess.receipt.quantity}</strong> to warehouse stock
+                      <strong>{lastSuccess.receipt.quantity}</strong> to {destinationWord} stock
                       {lastSuccess.receipt.tag?.name ? (
                         <>
                           {' '}
@@ -635,7 +674,7 @@ export default function PurchaseReceive() {
                   ) : (
                     <>
                       Recorded <strong>{lastSuccess.createdCount ?? 0}</strong> variant line(s), total{' '}
-                      <strong>{lastSuccess.qtyAdded ?? 0}</strong> units to warehouse stock.
+                      <strong>{lastSuccess.qtyAdded ?? 0}</strong> units to {destinationWord} stock.
                       {(lastSuccess.failedCount ?? 0) > 0 ? (
                         <> Skipped <strong>{lastSuccess.failedCount}</strong> line(s).</>
                       ) : null}
@@ -675,8 +714,8 @@ export default function PurchaseReceive() {
             <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14, lineHeight: 1.45 }}>
               Upload a <strong>.csv</strong> or Excel file to load lines here (nothing is saved until you confirm).{' '}
               Each row needs <strong>quantity</strong>, <strong>supplier</strong>, and either <strong>product_id</strong> or{' '}
-              <strong>barcode</strong>. Optional column: <strong>note</strong>. Row 1 is the header. Use the{' '}
-              <strong>warehouse</strong> selected in <em>Single receipt</em> above.
+              <strong>barcode</strong>. Optional column: <strong>note</strong>. Row 1 is the header. Uses the{' '}
+              <strong>destination</strong> selected in <em>Single receipt</em> above.
             </p>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
               <button type="button" className="btn btn-primary" onClick={() => csvRef.current?.click()}>
@@ -691,10 +730,10 @@ export default function PurchaseReceive() {
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={bulkLoading || !warehouseId}
+                    disabled={bulkLoading || !destination}
                     onClick={() => void submitPendingBulk()}
                   >
-                    Record all to warehouse
+                    Record all to {destinationWord}
                   </button>
                 </>
               ) : null}
