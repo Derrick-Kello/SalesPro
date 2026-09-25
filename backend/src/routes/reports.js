@@ -2,7 +2,13 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const { authenticate, authorize } = require("../middleware/auth");
 const cache = require("../cache");
-const { resolveBranchId, resolveBranchWhere, resolveBranchSqlFilter, getUserBranchIds } = require("../utils/branchScope");
+const {
+  resolveBranchId,
+  resolveBranchWhere,
+  resolveBranchSqlFilter,
+  getUserBranchIds,
+  resolveWarehouseScope,
+} = require("../utils/branchScope");
 
 const router = express.Router();
 
@@ -915,8 +921,10 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
     if (!Number.isNaN(warehouseIdParam) && warehouseIdParam !== null && warehouseIdParam > 0) {
       whWhere.id = warehouseIdParam;
     }
-    const branchWhere = resolveBranchWhere(req, "branchId");
-    Object.assign(whWhere, branchWhere);
+    // Shared warehouses (branchId null) belong to no single outlet, so they stay visible in
+    // every branch-scoped view. See resolveWarehouseScope for the rule.
+    const scope = resolveWarehouseScope(req);
+    Object.assign(whWhere, scope.where);
 
     const list = await prisma.warehouse.findMany({
       where: whWhere,
@@ -1018,15 +1026,22 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
       andClauses.push(dateFilter);
     }
 
-    if (scopeBranchId !== undefined && scopeBranchId !== null) {
-      andClauses.push({
-        OR: [
-          { fromBranchId: scopeBranchId },
-          { toBranchId: scopeBranchId },
-          { fromWarehouse: { branchId: scopeBranchId } },
-          { toWarehouse: { branchId: scopeBranchId } },
-        ],
-      });
+    // scope.branchIds === null means every branch is in scope, so no transfer filter is needed.
+    if (scope.branchIds) {
+      const orClauses = [];
+      if (scope.branchIds.length) {
+        const branchMatch = scope.branchIds.length === 1 ? scope.branchIds[0] : { in: scope.branchIds };
+        orClauses.push(
+          { fromBranchId: branchMatch },
+          { toBranchId: branchMatch },
+          { fromWarehouse: { branchId: branchMatch } },
+          { toWarehouse: { branchId: branchMatch } }
+        );
+      }
+      if (scope.includeShared) {
+        orClauses.push({ fromWarehouse: { branchId: null } }, { toWarehouse: { branchId: null } });
+      }
+      if (orClauses.length) andClauses.push({ OR: orClauses });
     }
 
     if (!Number.isNaN(warehouseIdParam) && warehouseIdParam && warehouseIdParam > 0) {
@@ -1110,6 +1125,8 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
       };
     });
 
+    const sharedListed = summaries.filter((sm) => sm.branchId == null).length;
+
     res.json({
       dateFiltered: !!(startDate || endDate),
       startDate: startDate || null,
@@ -1120,7 +1137,13 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
         distinctSkusHedged: rollupSkus,
         totalPieces: rollupPieces,
         totalCostValue: rollupCost,
-        rollupHint: null,
+        sharedWarehousesListed: sharedListed,
+        // Only explain shared warehouses when a branch filter is on, which is the case where
+        // extra rows look unexpected. Unfiltered views need no note.
+        rollupHint:
+          sharedListed && req.query.branchId
+            ? `${sharedListed} ${sharedListed === 1 ? "warehouse is" : "warehouses are"} not linked to a branch, so ${sharedListed === 1 ? "it stays" : "they stay"} listed under every branch. Link ${sharedListed === 1 ? "it" : "them"} to an outlet under Warehouses → Edit to scope ${sharedListed === 1 ? "it" : "them"} to one branch.`
+            : null,
       },
       productLinesDetailWarehouseId,
       /** @deprecated */

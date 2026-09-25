@@ -107,10 +107,72 @@ function resolveBranchSqlFilter(req, fieldName = "branchId", tablePrefix = "") {
   return ` AND ${pfx}"${fieldName}" IN (${allowed.join(", ")})`;
 }
 
+// ── Warehouse visibility ─────────────────────────────────────────────────────
+// A warehouse with `branchId = null` is a shared (central) warehouse: no single outlet owns it,
+// so anyone allowed to view warehouses can see and use it. A warehouse linked to a branch is
+// visible only to that branch (and to ADMIN). These two helpers are the single source of truth
+// for that rule. Route code must not compare `warehouse.branchId` to `req.user.branchId` by
+// hand: doing so is what made shared warehouses disappear from every branch-scoped view and
+// also ignored multi-branch supervisors, whose branches live in `user.branchIds`.
+
+/** Builds the scope for a set of branch ids. An empty list means shared warehouses only. */
+function warehouseScopeFor(branchIds) {
+  if (branchIds.length === 0) {
+    return { branchIds: [], includeShared: true, where: { branchId: null } };
+  }
+  const match = branchIds.length === 1 ? branchIds[0] : { in: branchIds };
+  return {
+    branchIds,
+    includeShared: true,
+    where: { OR: [{ branchId: match }, { branchId: null }] },
+  };
+}
+
+/**
+ * Resolves which warehouses a request may see.
+ * Returns { where, branchIds, includeShared } where `where` is a Prisma fragment for the
+ * Warehouse model and `branchIds` is the branch list in scope (`null` means every branch).
+ */
+function resolveWarehouseScope(req) {
+  const user = req?.user;
+  if (!user) return { branchIds: [], includeShared: false, where: { id: -1 } };
+
+  const requested = req?.query?.branchId ? parseInt(req.query.branchId, 10) : NaN;
+
+  if (user.role === "ADMIN") {
+    if (Number.isNaN(requested)) {
+      return { branchIds: null, includeShared: true, where: {} };
+    }
+    return warehouseScopeFor([requested]);
+  }
+
+  const allowed = getUserBranchIds(user);
+  if (!Number.isNaN(requested) && allowed.includes(requested)) {
+    return warehouseScopeFor([requested]);
+  }
+  return warehouseScopeFor(allowed);
+}
+
+/** Prisma `where` fragment for the Warehouse model, for callers that need nothing else. */
+function resolveWarehouseWhere(req) {
+  return resolveWarehouseScope(req).where;
+}
+
+/** Gate for one already-loaded warehouse. Mirrors resolveWarehouseScope exactly. */
+function canAccessWarehouse(user, warehouse) {
+  if (!user || !warehouse) return false;
+  if (user.role === "ADMIN") return true;
+  if (warehouse.branchId == null) return true; // shared warehouse
+  return getUserBranchIds(user).includes(warehouse.branchId);
+}
+
 module.exports = {
   getUserBranchIds,
   isBranchAccessible,
   resolveBranchId,
   resolveBranchWhere,
   resolveBranchSqlFilter,
+  resolveWarehouseScope,
+  resolveWarehouseWhere,
+  canAccessWarehouse,
 };

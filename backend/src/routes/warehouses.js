@@ -1,6 +1,7 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
+const { canAccessWarehouse, resolveWarehouseWhere } = require("../utils/branchScope");
 
 const router = express.Router();
 router.use(authenticate);
@@ -24,8 +25,8 @@ async function warehouseForUserOr404(req, res, idParam) {
     return null;
   }
   if (req.user.role === "ADMIN") return wh;
-  if (req.user.role === "MANAGER") {
-    if (wh.branchId != null && wh.branchId === req.user.branchId) return wh;
+  if (req.user.role === "MANAGER" || req.user.role === "BRANCH_MANAGER") {
+    if (canAccessWarehouse(req.user, wh)) return wh;
     return void res.status(403).json({ error: "Not allowed for this warehouse" });
   }
   res.status(403).json({ error: "Insufficient permissions" });
@@ -36,6 +37,7 @@ async function warehouseForUserOr404(req, res, idParam) {
 router.get("/", authorize("ADMIN", "MANAGER"), async (req, res) => {
   try {
     const warehouses = await prisma.warehouse.findMany({
+      where: resolveWarehouseWhere(req),
       include: { branch: { select: { name: true } } },
       orderBy: { name: "asc" },
     });

@@ -3,6 +3,7 @@ const prisma = require("../prisma/client");
 const transactionOptions = require("../prisma/transactionOptions");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { logAudit } = require("../utils/auditLogger");
+const { canAccessWarehouse, resolveWarehouseScope } = require("../utils/branchScope");
 
 const router = express.Router();
 router.use(authenticate, authorize("ADMIN", "MANAGER"));
@@ -61,8 +62,8 @@ async function warehouseDestination(req, res, id) {
   if (req.user.role === "ADMIN") {
     return { warehouseId: wh.id, branchId: null, name: wh.name };
   }
-  if (req.user.role === "MANAGER") {
-    if (wh.branchId != null && wh.branchId === req.user.branchId) {
+  if (req.user.role === "MANAGER" || req.user.role === "BRANCH_MANAGER") {
+    if (canAccessWarehouse(req.user, wh)) {
       return { warehouseId: wh.id, branchId: null, name: wh.name };
     }
     res.status(403).json({ error: "Not allowed for this warehouse" });
@@ -521,13 +522,18 @@ router.get("/warehouse-receipts", async (req, res) => {
     if (branchIdParam) andClauses.push({ branchId: branchIdParam });
     if (productIdParam) andClauses.push({ productId: productIdParam });
 
-    if (req.user.role === "MANAGER" && req.user.branchId) {
-      andClauses.push({
-        OR: [
-          { warehouse: { branchId: req.user.branchId } },
-          { branchId: req.user.branchId },
-        ],
-      });
+    // Scope to what the caller may see: their branches, plus shared warehouses that belong to
+    // no branch. resolveWarehouseScope owns this rule, so it stays the same here, on the
+    // warehouse report, and on the per-warehouse gate above.
+    const scope = resolveWarehouseScope(req);
+    if (scope.branchIds) {
+      const orClauses = [];
+      if (scope.branchIds.length) {
+        const branchMatch = scope.branchIds.length === 1 ? scope.branchIds[0] : { in: scope.branchIds };
+        orClauses.push({ warehouse: { branchId: branchMatch } }, { branchId: branchMatch });
+      }
+      if (scope.includeShared) orClauses.push({ warehouse: { branchId: null } });
+      if (orClauses.length) andClauses.push({ OR: orClauses });
     }
 
     const where = andClauses.length === 0 ? {} : { AND: andClauses };
