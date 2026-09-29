@@ -78,7 +78,7 @@ export default function AllExpenses() {
 
   const total = expenses.reduce((s, e) => s + e.amount, 0)
   const { selectedIds, bulkDeleting, setBulkDeleting, toggle, toggleAll, allSelected, clear } =
-    useTableSelection(expenses)
+    useTableSelection(expenses.filter((e) => !e.salaryPayout))
   const colCount = showBranchCol ? 9 : 8
 
   async function deleteSelected() {
@@ -136,7 +136,9 @@ export default function AllExpenses() {
             {!tableLoading && expenses.length === 0 && <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>No expenses found</td></tr>}
             {!tableLoading && expenses.map((e, idx) => (
               <tr key={e.id}>
-                <TableSelectCell checked={selectedIds.includes(e.id)} onChange={(c) => toggle(e.id, c)} />
+                {e.salaryPayout
+                  ? <td />
+                  : <TableSelectCell checked={selectedIds.includes(e.id)} onChange={(c) => toggle(e.id, c)} />}
                 <TableNumberCell index={idx} />
                 <td style={{ fontSize: 13, color: 'var(--text-muted)' }}>{fmtDate(e.date)}</td>
                 <td style={{ fontWeight: 600 }}>{e.title}</td>
@@ -145,10 +147,14 @@ export default function AllExpenses() {
                 <td style={{ fontWeight: 700, color: 'var(--danger)' }}>{fmt(e.amount)}</td>
                 <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{e.note || '—'}</td>
                 <td>
-                  <div className="action-group">
-                    <button className="icon-btn primary" onClick={() => openEdit(e)}><Pencil size={13} strokeWidth={2} /></button>
-                    <button className="icon-btn danger" onClick={() => remove(e.id)}><Trash2 size={13} strokeWidth={2} /></button>
-                  </div>
+                  {e.salaryPayout ? (
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }} title="Posted by a salary payment. Change it under Salaries → Payouts.">Salary payout</span>
+                  ) : (
+                    <div className="action-group">
+                      <button className="icon-btn primary" onClick={() => openEdit(e)}><Pencil size={13} strokeWidth={2} /></button>
+                      <button className="icon-btn danger" onClick={() => remove(e.id)}><Trash2 size={13} strokeWidth={2} /></button>
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}

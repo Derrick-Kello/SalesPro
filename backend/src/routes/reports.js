@@ -1,6 +1,6 @@
 const express = require("express");
 const prisma = require("../prisma/client");
-const { authenticate, authorize } = require("../middleware/auth");
+const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const cache = require("../cache");
 const {
   resolveBranchId,
@@ -9,6 +9,8 @@ const {
   getUserBranchIds,
   resolveWarehouseScope,
 } = require("../utils/branchScope");
+const { shippingTotals, shippingHistory, dateClause } = require("../utils/shippingLedger");
+const { roundMoney } = require("../utils/finance");
 
 const router = express.Router();
 
@@ -166,6 +168,21 @@ async function queryProfitLossPartialOutstanding(startDate, endDate, branchId) {
   };
 }
 
+/**
+ * Shipping figures are admin-only unless an admin grants `shipping.view`.
+ * Reports that mention shipping drop those fields for everyone else.
+ */
+async function canSeeShipping(req) {
+  if (req.user?.role === "ADMIN") return true;
+  try {
+    const { effectivePermsForUser } = require("./settings");
+    const perms = await effectivePermsForUser(req.user.id, req.user.role);
+    return Boolean(perms["shipping.view"]);
+  } catch {
+    return false;
+  }
+}
+
 function cached(key, fn) {
   const hit = cache.get(key);
   if (hit) return Promise.resolve(hit);
@@ -290,6 +307,7 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
   try {
     const { startDate, endDate } = req.query;
     const branchId = resolveBranchId(req);
+    const seeShipping = await canSeeShipping(req);
 
     const saleBranch = resolveBranchWhere(req, "branchId");
     const expenseBranch = resolveBranchWhere(req, "branchId");
@@ -342,7 +360,7 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
       queryProfitLossDiscountShippingByBranch(startDate, endDate, branchId),
       prisma.sale.aggregate({
         where: saleWhereRefunded,
-        _sum: { grandTotal: true },
+        _sum: { grandTotal: true, shipping: true },
         _count: { id: true },
       }),
       prisma.payment.aggregate({
@@ -387,8 +405,12 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
       prisma.sale.count({ where: saleWhereFullPaid }),
     ]);
 
-    const salesMade = salesInvoiced._sum.grandTotal ?? 0;
-    const salesReturns = salesRefunded._sum.grandTotal ?? 0;
+    const shipping = await shippingTotals({ startDate, endDate, branchWhere: saleBranch });
+
+    // Shipping is its own account: it never counts as revenue, so it can never
+    // reach gross or net profit. grandTotal includes it, so take it back out.
+    const salesMade = roundMoney((salesInvoiced._sum.grandTotal ?? 0) - discountShippingTotals.shipping);
+    const salesReturns = roundMoney((salesRefunded._sum.grandTotal ?? 0) - (salesRefunded._sum.shipping ?? 0));
     const netRevenue = salesMade - salesReturns;
     const totalPaymentsReceived = paymentsAgg._sum.amountPaid ?? 0;
     const totalExpenses = expensesAgg._sum.amount ?? 0;
@@ -417,7 +439,7 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
         branchId: r.branchId,
         branchName: r.branchId == null ? "No branch" : (branchNameById[r.branchId] || "Unknown branch"),
         totalDiscount: r.totalDiscount,
-        totalShipping: r.totalShipping,
+        ...(seeShipping ? { totalShipping: r.totalShipping } : {}),
       }))
       .sort((a, b) => a.branchName.localeCompare(b.branchName));
 
@@ -443,7 +465,8 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
       calculatedProfit: grossProfit,
       netProfit,
       totalDiscountApplied,
-      totalShippingCharges,
+      /** Shipping account (separate; excluded from revenue and profit). Admin-only by default. */
+      ...(seeShipping ? { totalShippingCharges, shipping, shippingExcludedFromProfit: true } : {}),
       discountShippingByBranch,
       /** Fully paid invoices (sale closed). */
       completedTransactionCount: fullPaidSaleCount,
@@ -459,6 +482,55 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Could not generate profit and loss report" });
+  }
+});
+
+// ── Shipping report (its own account; never part of profit) ──────────────────
+router.get("/shipping", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("shipping.view"), async (req, res) => {
+  try {
+    const { startDate, endDate } = req.query;
+    const branchWhere = resolveBranchWhere(req, "branchId");
+    const [account, history, expenses] = await Promise.all([
+      shippingTotals({ startDate, endDate, branchWhere }),
+      shippingHistory({ startDate, endDate, branchWhere }),
+      prisma.shippingExpense.findMany({
+        where: { ...branchWhere, ...dateClause("date", startDate, endDate) },
+        include: { branch: { select: { name: true } }, createdBy: { select: { fullName: true } } },
+        orderBy: { date: "desc" },
+      }),
+    ]);
+
+    const byBranchMap = new Map();
+    const bucket = (id, name) => {
+      const key = id ?? "none";
+      if (!byBranchMap.has(key)) {
+        byBranchMap.set(key, { branchId: id ?? null, branchName: name || "No branch", shipments: 0, charged: 0, expenses: 0 });
+      }
+      return byBranchMap.get(key);
+    };
+    for (const h of history.filter((r) => r.counted)) {
+      const b = bucket(h.branchId, h.branchName);
+      b.shipments += 1;
+      b.charged += h.price;
+    }
+    for (const e of expenses) {
+      bucket(e.branchId, e.branch?.name).expenses += e.amount;
+    }
+    const byBranch = [...byBranchMap.values()]
+      .map((b) => ({ ...b, charged: roundMoney(b.charged), expenses: roundMoney(b.expenses), balance: roundMoney(b.charged - b.expenses) }))
+      .sort((a, b) => a.branchName.localeCompare(b.branchName));
+
+    res.json({
+      startDate: startDate || null,
+      endDate: endDate || null,
+      account,
+      history,
+      expenses,
+      byBranch,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Could not generate the shipping report" });
   }
 });
 
@@ -614,6 +686,7 @@ router.get("/inventory", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
 router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
   try {
     const scopeBranchId = resolveBranchId(req);
+    const seeShipping = await canSeeShipping(req);
     const { startDate, endDate } = req.query;
 
     const branchWhere = {};
@@ -650,7 +723,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         summaries: [], productLinesDetailBranchId: null, productLines: [], staff: [],
         trading: {
           salesCount: 0, salesRevenue: 0, itemsSold: 0, averageSale: 0,
-          totalDiscount: 0, totalShipping: 0, totalExpenses: 0, netOfExpenses: 0,
+          totalDiscount: 0, ...(seeShipping ? { totalShipping: 0 } : {}), totalExpenses: 0, netOfExpenses: 0,
           transfersIn: 0, transfersOut: 0,
         },
       });
@@ -794,7 +867,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         itemsSold: Number(it.itemsSold ?? 0),
         averageSale: salesCount ? salesRevenue / salesCount : 0,
         totalDiscount: Number(sa._sum?.discount ?? 0),
-        totalShipping: Number(sa._sum?.shipping ?? 0),
+        ...(seeShipping ? { totalShipping: Number(sa._sum?.shipping ?? 0) } : {}),
         totalExpenses: Number(ex._sum?.amount ?? 0),
         transfersIn: Number(transferInById[b.id]?._count?.id ?? 0),
         transfersOut: Number(transferOutById[b.id]?._count?.id ?? 0),
@@ -894,7 +967,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         itemsSold: total((s) => s.itemsSold),
         averageSale: salesCount ? salesRevenue / salesCount : 0,
         totalDiscount: total((s) => s.totalDiscount),
-        totalShipping: total((s) => s.totalShipping),
+        ...(seeShipping ? { totalShipping: total((s) => s.totalShipping) } : {}),
         totalExpenses,
         netOfExpenses: salesRevenue - totalExpenses,
         transfersIn: total((s) => s.transfersIn),

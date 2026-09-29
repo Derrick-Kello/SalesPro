@@ -3,6 +3,7 @@ const prisma = require("../prisma/client");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { resolveBranchWhere, getUserBranchIds } = require("../utils/branchScope");
 const { logAudit } = require("../utils/auditLogger");
+const { recheckMonth } = require("../utils/notify");
 
 const router = express.Router();
 router.use(authenticate);
@@ -40,6 +41,11 @@ router.put("/categories/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), c
   const id = parseInt(req.params.id, 10);
   if (!name) return res.status(400).json({ error: "Name is required" });
   try {
+    const current = await prisma.expenseCategory.findUnique({ where: { id } });
+    if (!current) return res.status(404).json({ error: "Category not found" });
+    if (current.isDefault && current.name !== name) {
+      return res.status(400).json({ error: `${current.name} is a default category and cannot be renamed` });
+    }
     const cat = await prisma.expenseCategory.update({
       where: { id },
       data: { name },
@@ -62,6 +68,13 @@ router.delete("/categories/:id", authorize("ADMIN"), checkPermission("expense_ca
   try {
     const existing = await prisma.expenseCategory.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: "Category not found" });
+    if (existing.isDefault) {
+      return res.status(400).json({ error: `${existing.name} is a default category and cannot be deleted` });
+    }
+    const used = await prisma.expense.count({ where: { categoryId: id } });
+    if (used > 0) {
+      return res.status(400).json({ error: `${existing.name} has ${used} expense(s). Move or delete them first.` });
+    }
 
     await prisma.expenseCategory.delete({ where: { id } });
     logAudit(req, {
@@ -98,6 +111,7 @@ router.get("/", async (req, res) => {
       include: {
         category: true,
         branch: { select: { name: true } },
+        salaryPayout: { select: { id: true } },
       },
       orderBy: { date: "desc" },
     });
@@ -144,6 +158,7 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
       details: { title, amount: expense.amount, categoryId: expense.categoryId, branchId },
       branchId,
     });
+    recheckMonth(expense.date);
 
     res.status(201).json(expense);
   } catch {
@@ -155,6 +170,11 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
   const { title, amount, categoryId, note, date } = req.body;
   const id = parseInt(req.params.id, 10);
   try {
+    const before = await prisma.expense.findUnique({ where: { id }, include: { salaryPayout: { select: { id: true } } } });
+    if (!before) return res.status(404).json({ error: "Expense not found" });
+    if (before.salaryPayout) {
+      return res.status(400).json({ error: "This expense was posted by a salary payment. Change it under Salaries → Payouts." });
+    }
     const expense = await prisma.expense.update({
       where: { id },
       data: {
@@ -177,6 +197,8 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
       details: { title: expense.title, amount: expense.amount, categoryId: expense.categoryId },
       branchId: expense.branchId,
     });
+    recheckMonth(before.date);
+    recheckMonth(expense.date);
 
     res.json(expense);
   } catch {
@@ -187,10 +209,14 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
 router.delete("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("expenses.delete"), async (req, res) => {
   const id = parseInt(req.params.id, 10);
   try {
-    const existing = await prisma.expense.findUnique({ where: { id } });
+    const existing = await prisma.expense.findUnique({ where: { id }, include: { salaryPayout: { select: { id: true } } } });
     if (!existing) return res.status(404).json({ error: "Expense not found" });
+    if (existing.salaryPayout) {
+      return res.status(400).json({ error: "This expense was posted by a salary payment. Undo it under Salaries → Payouts." });
+    }
 
     await prisma.expense.delete({ where: { id } });
+    recheckMonth(existing.date);
 
     logAudit(req, {
       action: "DELETE_EXPENSE",

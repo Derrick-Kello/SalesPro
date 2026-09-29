@@ -8,7 +8,10 @@ export default function CashierPage() {
   const [tab, setTab] = useState('register')
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg)' }}>
+    <div
+      className={tab === 'register' ? 'cashier-page--register' : undefined}
+      style={{ minHeight: tab === 'register' ? undefined : '100vh', background: 'var(--bg)' }}
+    >
       <Navbar />
       <div className="cashier-tabs">
         <button

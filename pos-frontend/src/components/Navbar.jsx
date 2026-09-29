@@ -8,6 +8,7 @@ import { LogOut, ShoppingBag, GitBranch, Coins } from 'lucide-react'
 import OfflineStatus from './OfflineStatus'
 import OfflineQueueModal from './OfflineQueueModal'
 import InstallButton from './InstallButton'
+import NotificationBell from './NotificationBell'
 
 const ROLE_LABELS = {
   ADMIN: 'Administrator',
@@ -59,6 +60,7 @@ export default function Navbar({ extra }) {
         {extra}
 
         <InstallButton />
+        {user && user.role !== 'CASHIER' && <NotificationBell />}
         <OfflineStatus onOpenQueue={() => setQueueOpen(true)} />
         <OfflineQueueModal open={queueOpen} onClose={() => setQueueOpen(false)} />
 

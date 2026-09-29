@@ -6,7 +6,7 @@ import { useCurrency } from '../../context/CurrencyContext'
 import { useAlert } from '../../context/AlertContext'
 import Modal from '../Modal'
 import BarcodeDisplay from '../BarcodeDisplay'
-import { Search, ShoppingCart, UserPlus, Trash2, Banknote, CreditCard, Smartphone, Printer, X, Barcode, AlertTriangle, Wallet } from 'lucide-react'
+import { Search, ShoppingCart, UserPlus, Trash2, Banknote, CreditCard, Smartphone, Printer, X, Barcode, AlertTriangle, Wallet, ChevronDown } from 'lucide-react'
 import QRCode from 'react-qr-code'
 import { productDisplayName } from '../../utils/productDisplay'
 import { fmtDateTime } from '../../utils/dateFormat'
@@ -18,6 +18,10 @@ import useOnlineStatus from '../../hooks/useOnlineStatus'
 import { WifiOff } from 'lucide-react'
 
 const STORE_NAME = 'SalesPro'
+
+/** Touch devices: don't pop the on-screen keyboard over the catalogue on load. */
+const COARSE_POINTER =
+  typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
 
 /** Must match backend `paystack.SUPPORTED` for a sane cashier experience */
 const PAYSTACK_CURRENCIES = new Set(['NGN', 'GHS', 'ZAR', 'USD', 'KES', 'XOF', 'EUR', 'GBP'])
@@ -102,6 +106,10 @@ export default function Register() {
   const [paystackEnabled, setPaystackEnabled] = useState(false)
   /** After initialize: customer scans QR → pays on phone; we poll until success */
   const [paystackQrSession, setPaystackQrSession] = useState(null)
+  /** Phone portrait: the cart is a bottom sheet opened from the cart bar. */
+  const [cartOpen, setCartOpen] = useState(false)
+  /** Short landscape screens fold discount/tax/shipping away to keep Checkout in view. */
+  const [adjustOpen, setAdjustOpen] = useState(false)
   const scanTimerRef = useRef(null)
   const lastKeyTime  = useRef(0)
   const submittingRef = useRef(false) // hard guard against double-submit
@@ -180,6 +188,8 @@ export default function Register() {
   }, [])
 
   useEffect(() => { loadProducts(); loadCustomers() }, [loadProducts, loadCustomers])
+
+  useEffect(() => { if (!cart.length) setCartOpen(false) }, [cart.length])
 
   useEffect(() => {
     api.get('/payments/paystack/status')
@@ -287,7 +297,7 @@ export default function Register() {
     setProducts(filtered)
   }, [category, search, catalog, posTagFilterId])
 
-  const categories = ['all', ...[...new Set(catalog.map(p => p.category))].sort()]
+  const categories = [...new Set(catalog.map(p => p.category).filter(Boolean))].sort()
 
   async function handleBarcodeEnter(e) {
     if (e.key !== 'Enter' || !search.trim()) return
@@ -480,6 +490,12 @@ export default function Register() {
   }
 
   const subtotal   = cart.reduce((s, i) => s + i.subtotal, 0)
+  const cartUnits  = cart.reduce((s, i) => s + i.quantity, 0)
+  const cartQtyByProduct = cart.reduce((m, i) => {
+    m[i.productId] = (m[i.productId] || 0) + i.quantity
+    return m
+  }, {})
+  const adjustmentsSet = Number(discount) > 0 || Number(taxInput) > 0 || Number(shippingInput) > 0
   const tax        = Number(taxInput) || 0
   const shippingAmt = Number(shippingInput) || 0
   const grandTotal = Math.max(0, subtotal - Number(discount)) + tax + shippingAmt
@@ -789,54 +805,36 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
               onChange={e => setSearch(e.target.value)}
               onKeyDown={handleScannerInput}
               placeholder="Scan barcode or search product…"
-              autoFocus
+              autoFocus={!COARSE_POINTER}
               style={{ paddingLeft: 36 }}
             />
           </div>
         </div>
 
-        {/* Category filters */}
-        <div className="category-filter">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              className={'filter-btn' + (category === cat ? ' active' : '')}
-              onClick={() => setCategory(cat)}
-            >
-              {cat === 'all' ? 'All Categories' : cat}
-            </button>
-          ))}
-        </div>
-
-        <div className="category-filter" style={{ marginTop: 6 }}>
-          <span
-            style={{
-              alignSelf: 'center',
-              fontSize: 12,
-              color: 'var(--text-muted)',
-              marginRight: 4,
-              whiteSpace: 'nowrap',
-            }}
+        {/* Filters */}
+        <div className="pos-filters">
+          <select
+            className={category !== 'all' ? 'active' : ''}
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            aria-label="Filter by category"
           >
-            Tag:
-          </span>
-          <button
-            type="button"
-            className={'filter-btn' + (!posTagFilterId ? ' active' : '')}
-            onClick={() => setPosTagFilterId('')}
+            <option value="all">All categories</option>
+            {categories.map((cat) => (
+              <option key={cat} value={cat}>{cat}</option>
+            ))}
+          </select>
+          <select
+            className={posTagFilterId ? 'active' : ''}
+            value={posTagFilterId}
+            onChange={(e) => setPosTagFilterId(e.target.value)}
+            aria-label="Filter by tag"
           >
-            All tags
-          </button>
-          {allTags.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className={'filter-btn' + (String(posTagFilterId) === String(t.id) ? ' active' : '')}
-              onClick={() => setPosTagFilterId(String(t.id))}
-            >
-              {t.name}
-            </button>
-          ))}
+            <option value="">All tags</option>
+            {allTags.map((t) => (
+              <option key={t.id} value={String(t.id)}>{t.name}</option>
+            ))}
+          </select>
         </div>
 
         {/* Product grid */}
@@ -853,12 +851,14 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
               !posTagFilterId
             const avail = ambiguous ? stock : lineAvailableQty(p, stock, tagNum)
             const canAdd = stock > 0 && avail > 0
+            const inCart = cartQtyByProduct[p.id] || 0
             return (
               <div
                 key={p.id}
-                className={'product-card' + (stock === 0 || !canAdd ? ' out-of-stock' : '')}
+                className={'product-card' + (stock === 0 || !canAdd ? ' out-of-stock' : '') + (inCart ? ' in-cart' : '')}
                 onClick={() => canAdd && addToCart(p)}
               >
+                {inCart > 0 && <span className="product-cart-qty" aria-label={`${inCart} in cart`}>{inCart}</span>}
                 <div className="product-name">{productDisplayName(p)}</div>
                 <div className="product-price">{fmt(p.price)}</div>
                 <div className="product-stock">
@@ -891,10 +891,51 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
         </div>
       </div>
 
+      {/* ── Phone cart bar: always visible, opens the cart sheet ── */}
+      <div className="pos-cart-bar">
+        <button
+          type="button"
+          className="pos-cart-bar-summary"
+          onClick={() => setCartOpen(true)}
+          disabled={cart.length === 0}
+          aria-label={`View cart, ${cartUnits} items`}
+        >
+          <span className="pos-cart-bar-icon" key={cartUnits}>
+            <ShoppingCart size={18} strokeWidth={2} />
+            {cartUnits > 0 && <span className="pos-cart-bar-count">{cartUnits}</span>}
+          </span>
+          <span className="pos-cart-bar-text">
+            <span className="pos-cart-bar-label">{cart.length ? 'View cart' : 'Cart is empty'}</span>
+            <strong>{fmt(grandTotal)}</strong>
+          </span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-success"
+          onClick={openCheckout}
+          disabled={cart.length === 0}
+          style={{ fontWeight: 700 }}
+        >
+          Checkout
+        </button>
+      </div>
+
+      {cartOpen && <div className="pos-cart-backdrop" onClick={() => setCartOpen(false)} />}
+
       {/* ── Cart Panel ── */}
-      <div className="pos-cart">
+      <div className={'pos-cart' + (cartOpen ? ' open' : '')}>
         <div className="cart-header">
-          <h3>Current Sale</h3>
+          <div className="cart-header-title">
+            <h3>Current Sale{cartUnits > 0 ? ` · ${cartUnits}` : ''}</h3>
+            <button
+              type="button"
+              className="cart-sheet-close"
+              onClick={() => setCartOpen(false)}
+              aria-label="Back to products"
+            >
+              <ChevronDown size={20} strokeWidth={2.2} />
+            </button>
+          </div>
           <div className="customer-select">
             <select value={customerId} onChange={e => setCustomerId(e.target.value)}>
               <option value="">Walk-in Customer</option>
@@ -935,8 +976,8 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
                 key={`${item.productId}-${item.tagId ?? 'x'}`}
                 className="cart-item"
               >
-                <div className="cart-item-name">
-                  <div>
+                <div className="cart-item-top">
+                  <div className="cart-item-name">
                     {item.name}
                     {item.tagLabel ? (
                       <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>
@@ -945,53 +986,59 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
                       </span>
                     ) : null}
                   </div>
+                  <button
+                    className="cart-item-remove"
+                    onClick={() => removeItem(item.productId, item.tagId)}
+                    aria-label={`Remove ${item.name}`}
+                  >
+                    <X size={14} strokeWidth={2.5} />
+                  </button>
+                </div>
+                <div className="cart-item-bottom">
                   <div className="cart-line-price-edit">
-                    <span className="cart-line-catalog" title="Catalog selling price">
-                      List {fmt(catalog)}
-                    </span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={priceInputValue}
-                      onChange={(e) => updateLineUnitPriceDraft(item.productId, item.tagId, e.target.value)}
-                      onBlur={() => commitLineUnitPrice(item.productId, item.tagId)}
-                      title="Charge price for this sale (can be set above or below list price)"
-                      aria-label={`Selling price for ${item.name}`}
-                    />
-                    {markedUp && (
-                      <span className="cart-line-markup-badge" title="Price increased for this sale only">
-                        +{fmt(effectivePrice - catalog)}
-                      </span>
-                    )}
-                    {discounted && (
-                      <span className="cart-line-markup-badge" style={{ background: 'var(--warning)', color: '#fff' }} title="Price reduced for this sale only">
-                        -{fmt(catalog - effectivePrice)}
-                      </span>
-                    )}
+                    <label className="cart-line-price">
+                      <span>{currency.symbol}</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={priceInputValue}
+                        onChange={(e) => updateLineUnitPriceDraft(item.productId, item.tagId, e.target.value)}
+                        onBlur={() => commitLineUnitPrice(item.productId, item.tagId)}
+                        onFocus={(e) => e.target.select()}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+                        title="Selling price for this sale only. The product's list price is not changed."
+                        aria-label={`Selling price for ${item.name}`}
+                      />
+                    </label>
+                    {!(markedUp || discounted) && <span className="cart-line-catalog">each</span>}
                   </div>
+                  <div className="cart-item-controls">
+                    <button
+                      className="qty-btn"
+                      onClick={() => updateQty(item.productId, item.tagId, -1)}
+                      aria-label="Decrease quantity"
+                    >
+                      −
+                    </button>
+                    <span className="cart-item-qty">{item.quantity}</span>
+                    <button
+                      className="qty-btn"
+                      onClick={() => updateQty(item.productId, item.tagId, 1)}
+                      aria-label="Increase quantity"
+                    >
+                      +
+                    </button>
+                  </div>
+                  <div className="cart-item-price">{fmt(item.subtotal)}</div>
                 </div>
-                <div className="cart-item-controls">
-                  <button
-                    className="qty-btn"
-                    onClick={() => updateQty(item.productId, item.tagId, -1)}
-                  >
-                    −
-                  </button>
-                  <span className="cart-item-qty">{item.quantity}</span>
-                  <button
-                    className="qty-btn"
-                    onClick={() => updateQty(item.productId, item.tagId, 1)}
-                  >
-                    +
-                  </button>
-                </div>
-                <div className="cart-item-price">{fmt(item.subtotal)}</div>
-                <button
-                  className="cart-item-remove"
-                  onClick={() => removeItem(item.productId, item.tagId)}
-                >
-                  <X size={14} strokeWidth={2.5} />
-                </button>
+                {(markedUp || discounted) && (
+                  <div className="cart-line-list-note">
+                    <span className={'cart-line-markup-badge' + (discounted ? ' down' : '')}>
+                      {markedUp ? '+' : '-'}{fmt(Math.abs(effectivePrice - catalog))}
+                    </span>
+                    List {fmt(catalog)}, this sale only
+                  </div>
+                )}
               </div>
             )})
           }
@@ -1003,40 +1050,57 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
             <span>Subtotal</span>
             <span>{fmt(subtotal)}</span>
           </div>
-          <div className="total-row">
-            <span>Discount ({currency.symbol})</span>
-            <div className="discount-input">
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={discount}
-                onChange={e => setDiscount(e.target.value)}
-              />
+          <button
+            type="button"
+            className={'cart-adjust-toggle' + (adjustOpen ? ' open' : '')}
+            onClick={() => setAdjustOpen((o) => !o)}
+            aria-expanded={adjustOpen}
+          >
+            <span>Discount, tax, shipping</span>
+            <span className="cart-adjust-toggle-state">
+              {adjustmentsSet ? 'Applied' : 'Add'}
+              <ChevronDown size={14} strokeWidth={2.2} />
+            </span>
+          </button>
+          <div className={'cart-adjust-fields' + (adjustOpen ? ' open' : '')}>
+            <div className="total-row">
+              <span>Discount ({currency.symbol})</span>
+              <div className="discount-input">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  value={discount}
+                  onChange={e => setDiscount(e.target.value)}
+                />
+              </div>
             </div>
-          </div>
-          <div className="total-row">
-            <span>Tax ({currency.symbol})</span>
-            <div className="discount-input">
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={taxInput}
-                onChange={e => setTaxInput(e.target.value)}
-              />
+            <div className="total-row">
+              <span>Tax ({currency.symbol})</span>
+              <div className="discount-input">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  value={taxInput}
+                  onChange={e => setTaxInput(e.target.value)}
+                />
+              </div>
             </div>
-          </div>
-          <div className="total-row">
-            <span>Shipping ({currency.symbol})</span>
-            <div className="discount-input">
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={shippingInput}
-                onChange={e => setShippingInput(e.target.value)}
-              />
+            <div className="total-row">
+              <span>Shipping ({currency.symbol})</span>
+              <div className="discount-input">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  value={shippingInput}
+                  onChange={e => setShippingInput(e.target.value)}
+                />
+              </div>
             </div>
           </div>
           <div className="total-row grand-total">

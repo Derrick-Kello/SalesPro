@@ -10,6 +10,7 @@ import ProfitLossReportSection from './ProfitLossReportSection'
 import UserReportSection from './UserReportSection'
 import StockAlertsSection from './StockAlertsSection'
 import BranchesReportSection from './BranchesReportSection'
+import ShippingReportSection from './ShippingReportSection'
 import Modal from '../Modal'
 import { fmtDate } from '../../utils/dateFormat'
 import DateRangeFilter from '../DateRangeFilter'
@@ -115,6 +116,8 @@ export default function Reports({ subSection = 'sales-report' }) {
         setData(await api.get(`/reports/inventory${qs}`))
       } else if (subSection === 'branches-report') {
         setData(await api.get(`/reports/branches${qs}`))
+      } else if (subSection === 'shipping-report') {
+        setData(await api.get(`/reports/shipping${qs}`))
       }
     } catch (err) {
       setData({ error: err.message })
@@ -131,6 +134,7 @@ export default function Reports({ subSection = 'sales-report' }) {
     'stock-alerts': 'Product Quality & Stock Alerts',
     'warehouse-report': 'Warehouse Report',
     'branches-report': 'Branches Report',
+    'shipping-report': 'Shipping Report',
   }
 
   const canExport = !loading && !!data && !data.error
@@ -327,6 +331,7 @@ function ReportBody({ type, data, fmt, title = '', onRefresh }) {
   if (type === 'user-report') return <UserReportSection data={data} fmt={fmt} />
   if (type === 'stock-alerts') return <StockAlertsSection data={data} />
   if (type === 'branches-report') return <BranchesReportSection data={data} fmt={fmt} title={title} />
+  if (type === 'shipping-report') return <ShippingReportSection data={data} fmt={fmt} />
 
   if (type === 'warehouse-report') {
     return (

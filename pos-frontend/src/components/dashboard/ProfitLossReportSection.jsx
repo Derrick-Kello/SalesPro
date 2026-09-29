@@ -23,6 +23,8 @@ export default function ProfitLossReportSection({ data, fmt }) {
   const [searchBranches, setSearchBranches] = useState('')
 
   const hasBranchRows = rows.length > 0
+  // Shipping figures only arrive for admins and users granted shipping access.
+  const seeShipping = data.totalShippingCharges != null
   const activeView = !hasBranchRows && view === 'branches' ? 'figures' : view
 
   const figures = useMemo(() => profitLossFigures(data, fmt), [data, fmt])
@@ -71,6 +73,14 @@ export default function ProfitLossReportSection({ data, fmt }) {
           That cash is{' '}
           <em>not</em> reflected in Payments received until it is settled at the POS or recorded under{' '}
           <strong>Sales History → Edit (admin)</strong>. Net profit already matches invoice totals (COGS, discounts).
+        </div>
+      )}
+
+      {data.shipping && (
+        <div className="pl-shipping-note" role="note">
+          <strong>Shipping is a separate account.</strong>{' '}
+          Charged {fmt(data.shipping.charged)}, spent {fmt(data.shipping.expenses)}, balance {fmt(data.shipping.balance)}.
+          None of it is in the sales, costs or profit figures on this page.
         </div>
       )}
 
@@ -123,7 +133,7 @@ export default function ProfitLossReportSection({ data, fmt }) {
                   </thead>
                   <tbody>
                     {filteredFigures.map((f, idx) => (
-                      <tr key={f.label}>
+                      <tr key={f.label} className={f.separate ? 'pl-separate-row' : undefined}>
                         <td style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>{idx + 1}</td>
                         <td style={{ fontWeight: 600 }}>{f.label}</td>
                         <td style={{ textAlign: 'right', fontWeight: 700, color: f.color || undefined }}>
@@ -161,13 +171,13 @@ export default function ProfitLossReportSection({ data, fmt }) {
                   <th style={{ width: 44, textAlign: 'center' }}>#</th>
                   <th>Branch</th>
                   <th style={{ textAlign: 'right' }}>Discounts applied</th>
-                  <th style={{ textAlign: 'right' }}>Shipping charged</th>
+                  {seeShipping && <th style={{ textAlign: 'right' }}>Shipping charged</th>}
                 </tr>
               </thead>
               <tbody>
                 {filteredRows.length === 0 && (
                   <tr>
-                    <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
+                    <td colSpan={seeShipping ? 4 : 3} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
                       No branches match this search.
                     </td>
                   </tr>
@@ -177,7 +187,7 @@ export default function ProfitLossReportSection({ data, fmt }) {
                     <td style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>{idx + 1}</td>
                     <td style={{ fontWeight: 600 }}>{r.branchName}</td>
                     <td style={{ textAlign: 'right' }}>{fmt(r.totalDiscount)}</td>
-                    <td style={{ textAlign: 'right' }}>{fmt(r.totalShipping)}</td>
+                    {seeShipping && <td style={{ textAlign: 'right' }}>{fmt(r.totalShipping)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -186,7 +196,7 @@ export default function ProfitLossReportSection({ data, fmt }) {
                   <tr style={TOTAL_ROW_STYLE}>
                     <td colSpan={2}>Total ({data.branchId == null ? 'all branches' : 'this branch'})</td>
                     <td style={{ textAlign: 'right' }}>{fmt(branchTotals.discount)}</td>
-                    <td style={{ textAlign: 'right' }}>{fmt(branchTotals.shipping)}</td>
+                    {seeShipping && <td style={{ textAlign: 'right' }}>{fmt(branchTotals.shipping)}</td>}
                   </tr>
                 </tfoot>
               )}

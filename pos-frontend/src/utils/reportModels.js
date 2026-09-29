@@ -49,6 +49,11 @@ export const REPORT_EXPORT_LAYOUTS = {
     { id: 'lines', label: 'Branch breakdown only', hint: 'Discounts and shipping per outlet.' },
     { id: 'both', label: 'Both', hint: 'Figures first, then the per-outlet breakdown.' },
   ],
+  'shipping-report': [
+    { id: 'summary', label: 'Summary only', hint: 'The shipping account totals without the tables.' },
+    { id: 'lines', label: 'Tables only', hint: 'Shipments, shipping expenses and the per-branch breakdown.' },
+    { id: 'both', label: 'Both', hint: 'Account totals first, then the tables.' },
+  ],
   'user-report': [
     { id: 'summary', label: 'Summary only', hint: 'Team totals without the per-user table.' },
     { id: 'lines', label: 'User table only', hint: 'One row per user with sales count and revenue.' },
@@ -66,7 +71,7 @@ export function exportLayoutsFor(type) {
  * export passes makeMoney() (a { text, value } cell), the screen passes fmt().
  */
 export function profitLossFigures(data = {}, money = (n) => n) {
-  return [
+  const figures = [
     { label: 'Sales (completed)', value: money(data.salesMade) },
     { label: 'Sales returns', value: money(data.salesReturns) },
     { label: 'Net revenue / Selling Price (SP)', value: money(data.sellingPrice ?? data.netRevenue) },
@@ -74,7 +79,6 @@ export function profitLossFigures(data = {}, money = (n) => n) {
     { label: 'Overhead Cost', value: money(data.costPriceExpenses) },
     { label: 'Total Cost (CP + Overhead)', value: money(data.totalCost ?? data.costOfGoodsSold) },
     { label: 'Total discounts (on sales)', value: money(data.totalDiscountApplied) },
-    { label: 'Total shipping (charged)', value: money(data.totalShippingCharges) },
     { label: 'Outstanding (partial invoices)', value: money(data.outstandingReceivables) },
     { label: 'Open partial invoices #', value: num(data.partiallyPaidSalesCount) },
     { label: 'Inventory purchases', value: money(data.inventoryPurchases) },
@@ -91,6 +95,16 @@ export function profitLossFigures(data = {}, money = (n) => n) {
     { label: 'Completed sales #', value: num(data.completedTransactionCount) },
     { label: 'Refunded sales #', value: num(data.refundedTransactionCount) },
   ]
+  // Shipping is its own account: listed for reference, never added into
+  // revenue or profit above. The server only sends it to users allowed to see it.
+  if (data.shipping) {
+    figures.push(
+      { label: 'Shipping charged (separate account, not in profit)', value: money(data.shipping.charged), separate: true },
+      { label: 'Shipping expenses (separate account, not in profit)', value: money(data.shipping.expenses), separate: true },
+      { label: 'Shipping balance (separate account, not in profit)', value: money(data.shipping.balance), separate: true },
+    )
+  }
+  return figures
 }
 
 /**
@@ -232,19 +246,89 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
     }
 
     const rows = data.discountShippingByBranch || []
+    const seeShipping = data.totalShippingCharges != null
     if (wantLines && rows.length) {
       model.sections.push({
         kind: 'table',
-        title: `Discounts & shipping ${data.branchId == null ? 'by branch' : 'for branch'}`,
-        columns: ['Branch', 'Discounts applied', 'Shipping charged'],
-        align: ['left', 'right', 'right'],
-        rows: rows.map((r) => [r.branchName, money(r.totalDiscount), money(r.totalShipping)]),
+        title: `${seeShipping ? 'Discounts & shipping' : 'Discounts'} ${data.branchId == null ? 'by branch' : 'for branch'}`,
+        columns: seeShipping ? ['Branch', 'Discounts applied', 'Shipping charged'] : ['Branch', 'Discounts applied'],
+        align: seeShipping ? ['left', 'right', 'right'] : ['left', 'right'],
+        rows: rows.map((r) => (seeShipping
+          ? [r.branchName, money(r.totalDiscount), money(r.totalShipping)]
+          : [r.branchName, money(r.totalDiscount)])),
         footer: [
           `Total (${data.branchId == null ? 'all branches' : 'this branch'})`,
           money(data.totalDiscountApplied),
-          money(data.totalShippingCharges),
+          ...(seeShipping ? [money(data.totalShippingCharges)] : []),
         ],
       })
+    }
+    return model
+  }
+
+  if (type === 'shipping-report') {
+    const a = data.account || {}
+    if (wantHead) {
+      model.sections.push({
+        kind: 'stats',
+        title: 'Shipping account',
+        items: [
+          { label: 'Shipping charged on sales', value: money(a.saleShipping) },
+          { label: 'Shipping recorded by hand', value: money(a.manualShipping) },
+          { label: 'Total shipping charged', value: money(a.charged) },
+          { label: 'Shipping expenses', value: money(a.expenses) },
+          { label: 'Shipping balance', value: money(a.balance) },
+        ],
+      })
+      model.sections.push({
+        kind: 'note',
+        text: 'Shipping is an independent account. These figures are not part of revenue, expenses, gross profit or net profit.',
+      })
+    }
+    if (wantLines) {
+      const history = data.history || []
+      model.sections.push({
+        kind: 'table',
+        title: 'Shipments',
+        columns: ['Date', 'Sent by', 'Sent to', 'Destination', 'Status', 'Source', 'Price'],
+        align: ['left', 'left', 'left', 'left', 'left', 'left', 'right'],
+        rows: history.map((r) => [
+          { text: fmtDate(r.date), value: r.date },
+          oneLine(r.senderName),
+          oneLine(`${r.recipientName || ''}${r.recipientPhone ? ` (${r.recipientPhone})` : ''}`),
+          oneLine(r.destination || ''),
+          r.counted ? oneLine(r.status) : `${oneLine(r.status)} (not counted)`,
+          r.source === 'SALE' ? `POS sale #${r.saleId}` : 'Recorded',
+          money(r.price),
+        ]),
+        footer: history.length ? ['Total counted', '', '', '', '', '', money(a.charged)] : null,
+      })
+      const expenses = data.expenses || []
+      model.sections.push({
+        kind: 'table',
+        title: 'Shipping expenses',
+        columns: ['Date', 'Title', 'Branch', 'Note', 'Amount'],
+        align: ['left', 'left', 'left', 'left', 'right'],
+        rows: expenses.map((e) => [
+          { text: fmtDate(e.date), value: e.date },
+          oneLine(e.title),
+          oneLine(e.branch?.name || ''),
+          oneLine(e.note || ''),
+          money(e.amount),
+        ]),
+        footer: expenses.length ? ['Total', '', '', '', money(a.expenses)] : null,
+      })
+      const byBranch = data.byBranch || []
+      if (byBranch.length) {
+        model.sections.push({
+          kind: 'table',
+          title: 'By branch',
+          columns: ['Branch', 'Shipments', 'Charged', 'Expenses', 'Balance'],
+          align: ['left', 'right', 'right', 'right', 'right'],
+          rows: byBranch.map((b) => [b.branchName, num(b.shipments), money(b.charged), money(b.expenses), money(b.balance)]),
+          footer: ['Total', sum(byBranch, (b) => b.shipments), money(a.charged), money(a.expenses), money(a.balance)],
+        })
+      }
     }
     return model
   }
@@ -374,12 +458,12 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         { label: 'Items sold', value: num(t.itemsSold) },
         { label: 'Average sale', value: money(t.averageSale) },
         { label: 'Discounts given', value: money(t.totalDiscount) },
-        { label: 'Shipping charged', value: money(t.totalShipping) },
+        t.totalShipping != null && { label: 'Shipping charged', value: money(t.totalShipping) },
         { label: 'Expenses', value: money(t.totalExpenses) },
         { label: 'Revenue less expenses', value: money(t.netOfExpenses) },
         { label: 'Transfers in', value: num(t.transfersIn) },
         { label: 'Transfers out', value: num(t.transfersOut) },
-      ],
+      ].filter(Boolean),
     })
 
     if (wantHead) {

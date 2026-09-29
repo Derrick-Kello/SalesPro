@@ -23,6 +23,10 @@ const purchaseRoutes = require("./routes/purchase");
 const tagRoutes = require("./routes/tags");
 const storefrontRoutes = require("./routes/storefront");
 const auditLogRoutes = require("./routes/auditLogs");
+const shippingRoutes = require("./routes/shipping");
+const overheadRoutes = require("./routes/overhead");
+const salaryRoutes = require("./routes/salaries");
+const notificationRoutes = require("./routes/notifications");
 
 const prisma = require("./prisma/client");
 
@@ -311,6 +315,10 @@ app.use("/api/settings", settingsRoutes);
 app.use("/api/payments/paystack", paystackRoutes);
 app.use("/api/storefront", storefrontRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
+app.use("/api/shipping", shippingRoutes);
+app.use("/api/overhead", overheadRoutes);
+app.use("/api/salaries", salaryRoutes);
+app.use("/api/notifications", notificationRoutes);
 
 // Simple health check so you can confirm the server is running
 app.get("/api/health", (req, res) => {

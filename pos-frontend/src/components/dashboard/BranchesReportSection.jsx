@@ -423,7 +423,7 @@ export default function BranchesReportSection({ data, fmt, title }) {
               { label: 'Items sold', value: num(t.itemsSold) },
               { label: 'Average sale', value: fmt(t.averageSale) },
               { label: 'Discounts given', value: fmt(t.totalDiscount) },
-              { label: 'Shipping charged', value: fmt(t.totalShipping) },
+              t.totalShipping != null && { label: 'Shipping charged', value: fmt(t.totalShipping) },
               { label: 'Expenses', value: fmt(t.totalExpenses) },
               {
                 label: 'Revenue less expenses',

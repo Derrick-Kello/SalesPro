@@ -1221,16 +1221,61 @@ body {
   border-color: var(--primary);
 }
 
+/* The page-wide search bar spacing is too loose for the till. */
+.pos-products .search-bar { margin-bottom: 0; }
+.pos-products .search-bar input { width: 100%; }
+
+/* Phones give every .btn a 44px hit target; the barcode chip on a product card
+   must stay a chip or it pushes the product name out of the card. */
+.product-card .btn {
+  min-height: 0;
+  flex-shrink: 0;
+}
+
+.pos-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pos-filters select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1.5px solid var(--border2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  text-overflow: ellipsis;
+}
+
+.pos-filters select:focus { outline: none; border-color: var(--primary); }
+
+.pos-filters select.active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
 .product-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
   gap: 10px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   flex: 1;
+  min-height: 0;
   align-content: start;
+  overflow-x: hidden;
+  /* Room for the "in cart" badge that overhangs the card corner. */
+  padding: 6px 6px 0 0;
 }
 
 .product-card {
+  position: relative;
   background: var(--surface);
   border: 1.5px solid var(--border);
   border-radius: var(--radius);
@@ -1250,6 +1295,25 @@ body {
   border-color: var(--primary);
   box-shadow: var(--shadow-md);
   transform: translateY(-2px);
+}
+
+.product-card.in-cart { border-color: var(--primary); }
+
+.product-cart-qty {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: white;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 22px;
+  text-align: center;
+  box-shadow: var(--shadow-sm, 0 1px 3px rgba(0,0,0,0.15));
 }
 
 .product-card.out-of-stock {
@@ -1303,12 +1367,32 @@ body {
   background: var(--surface);
 }
 
+.cart-header-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
 .cart-header h3 {
   font-size: 15px;
   font-weight: 800;
-  margin-bottom: 12px;
   color: var(--text);
   letter-spacing: -0.3px;
+}
+
+/* Only the phone bottom sheet has something to close. */
+.cart-sheet-close {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: var(--surface2);
+  color: var(--text);
+  cursor: pointer;
 }
 
 .customer-select {
@@ -1334,7 +1418,9 @@ body {
 
 .cart-items {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px 8px;
 }
 
@@ -1352,15 +1438,27 @@ body {
 
 .cart-item {
   display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 9px 8px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 8px;
   border-bottom: 1px solid var(--border);
   border-radius: var(--radius-sm);
   transition: background var(--t);
 }
 
 .cart-item:hover { background: var(--surface2); }
+
+.cart-item-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.cart-item-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 
 .cart-item-name {
   flex: 1;
@@ -1374,11 +1472,40 @@ body {
 .cart-line-price-edit {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
+  flex: 1;
+  min-width: 0;
   font-weight: 500;
 }
+
+.cart-line-price {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1.5px solid var(--border2);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: text;
+}
+
+.cart-line-price:focus-within { border-color: var(--primary); }
+
+.cart-line-price input {
+  width: 64px;
+  padding: 5px 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  font-family: inherit;
+}
+
+.cart-line-price input:focus { outline: none; }
 
 .cart-line-catalog {
   font-size: 11px;
@@ -1386,24 +1513,25 @@ body {
   white-space: nowrap;
 }
 
-.cart-line-price-edit input {
-  width: 72px;
-  padding: 3px 6px;
-  font-size: 12px;
-  font-weight: 700;
-  border: 1px solid var(--border2);
-  border-radius: 6px;
-  background: var(--surface);
-}
-
 .cart-line-markup-badge {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   color: var(--success);
   background: var(--success-light, rgba(34, 197, 94, 0.12));
   padding: 2px 6px;
   border-radius: 4px;
   white-space: nowrap;
+}
+
+.cart-line-markup-badge.down { background: var(--warning); color: #fff; }
+
+.cart-line-list-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: -2px;
 }
 
 .cart-item-controls {
@@ -1413,8 +1541,8 @@ body {
 }
 
 .qty-btn {
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   border: 1.5px solid var(--border2);
   background: var(--surface);
   border-radius: 6px;
@@ -1481,6 +1609,31 @@ body {
 
 .total-row span:last-child { font-weight: 600; color: var(--text); }
 
+/* Phones only: the three inputs fold away so the item list keeps its room. */
+.cart-adjust-toggle {
+  display: none;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.cart-adjust-toggle-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.cart-adjust-toggle.open svg { transform: rotate(180deg); }
+
 .total-row.grand-total {
   font-size: 19px;
   font-weight: 900;
@@ -1514,6 +1667,9 @@ body {
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
+
+/* Phone portrait only: the cart bar and the sheet backdrop. */
+.pos-cart-bar, .pos-cart-backdrop { display: none; }
 
 /* ————————————————————————————————
    PAYMENT
@@ -1739,7 +1895,6 @@ body {
   .login-page { grid-template-columns: 1fr; }
   .login-brand { display: none; }
   .login-form-panel { padding: 40px 32px; }
-  .pos-layout { grid-template-columns: 1fr; }
   .overview-grid { grid-template-columns: 1fr; }
   .form-row { grid-template-columns: 1fr; }
 }
@@ -1779,11 +1934,6 @@ body {
   .dashboard-main h2 { font-size: 18px; margin-bottom: 16px; }
   .section-header { flex-wrap: wrap; gap: 10px; }
 
-  /* —— POS register: two-row stacked layout —— */
-  .pos-layout { grid-template-columns: 1fr; height: auto; }
-  .pos-products { height: 52vh; }
-  .pos-cart { height: 48vh; border-left: none; border-top: 1px solid var(--border); }
-
   /* —— Tables: horizontal scroll —— */
   .table-container { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
@@ -1807,8 +1957,6 @@ body {
 @media (max-width: 480px) {
   .navbar { padding: 0 12px; }
   .dashboard-main { padding: 12px; }
-  .pos-products { height: 55vh; }
-  .pos-cart { height: 45vh; }
   .cashier-tabs { padding: 0 12px; }
   .cashier-tab { padding: 12px 14px; font-size: 13px; }
 }
@@ -2112,9 +2260,354 @@ input, textarea, [contenteditable], .data-table, .receipt-print {
   .product-grid { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
 }
 
-/* Landscape phones: the navbar eats too much of a short viewport. */
-@media (max-height: 460px) and (orientation: landscape) and (max-width: 900px) {
-  .pos-products { height: auto; flex: 1; }
-  .pos-cart { height: auto; flex: 1; }
-  .pos-layout { grid-template-columns: 1fr 300px; height: auto; min-height: 0; }
+/* ═══════════════ POS REGISTER: PHONES AND TABLETS ═══════════════ */
+
+/* The register fills exactly the space under the navbar and tabs, so the page
+   itself never scrolls. Only the product grid and the cart list do. */
+.cashier-page--register {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
 }
+@supports (height: 100dvh) {
+  .cashier-page--register { height: 100dvh; }
+}
+.cashier-page--register .pos-layout { flex: 1; min-height: 0; height: auto; }
+
+/* Tablets and landscape phones: products and cart side by side. */
+@media (max-width: 1100px) {
+  .pos-layout { grid-template-columns: minmax(0, 1fr) 340px; }
+}
+@media (max-width: 900px) {
+  .pos-layout { grid-template-columns: minmax(0, 1fr) minmax(280px, 42%); }
+}
+
+/* Phone portrait (and very narrow windows): full-width catalogue with a cart
+   bar pinned to the bottom. The cart opens as a bottom sheet over it. */
+@media (max-width: 900px) and (orientation: portrait), (max-width: 520px) {
+  .pos-layout {
+    display: flex;
+    flex-direction: column;
+  }
+  .pos-products {
+    flex: 1;
+    min-height: 0;
+    padding: 10px 12px 0;
+    gap: 8px;
+  }
+  .product-grid {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: 8px;
+    padding-bottom: 12px;
+  }
+  .product-card { height: 112px; padding: 10px 8px; }
+  .product-card:hover { transform: none; }
+  .product-price { font-size: 15px; }
+
+  .pos-cart-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px calc(10px + var(--safe-bottom));
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -4px 16px rgba(0,0,0,0.06);
+  }
+  .pos-cart-bar .btn { flex: 0 0 auto; min-width: 120px; }
+
+  .pos-cart-bar-summary {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 4px;
+    border: none;
+    background: none;
+    font-family: inherit;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+  .pos-cart-bar-summary:disabled { cursor: default; opacity: 0.6; }
+
+  .pos-cart-bar-icon {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    flex-shrink: 0;
+    border-radius: 12px;
+    background: var(--primary-light);
+    color: var(--primary);
+    animation: cartBump 0.28s ease;
+  }
+  .pos-cart-bar-count {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--primary);
+    color: white;
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 20px;
+    text-align: center;
+  }
+  .pos-cart-bar-text { display: flex; flex-direction: column; min-width: 0; }
+  .pos-cart-bar-label { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+  .pos-cart-bar-text strong { font-size: 18px; font-weight: 800; letter-spacing: -0.3px; }
+
+  .pos-cart-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 159;
+    background: rgba(0,0,0,0.4);
+    animation: fadeIn 0.14s ease;
+  }
+
+  .pos-cart {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 160;
+    height: 92vh;
+    border-left: none;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    box-shadow: var(--shadow-lg);
+    transform: translateY(100%);
+    visibility: hidden;
+    transition: transform 0.24s ease, visibility 0s linear 0.24s;
+  }
+  @supports (height: 100dvh) {
+    .pos-cart { height: 92dvh; }
+  }
+  .pos-cart.open {
+    transform: translateY(0);
+    visibility: visible;
+    transition: transform 0.24s ease;
+  }
+  .cart-header { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .cart-sheet-close { display: inline-flex; }
+
+  .qty-btn { width: 38px; height: 38px; font-size: 18px; }
+  .cart-item-qty { width: 30px; font-size: 15px; }
+  .cart-item-remove { padding: 6px; }
+  .cart-line-price input { width: 72px; padding: 8px 0; }
+  .discount-input input { width: 110px; }
+  .cart-totals { padding: 10px 16px; }
+  .cart-adjust-toggle { display: flex; }
+  .cart-adjust-fields { display: none; }
+  .cart-adjust-fields.open { display: block; }
+}
+
+@keyframes cartBump {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.15); }
+  100% { transform: scale(1); }
+}
+
+/* Short landscape screens (phones on their side): side by side, and every
+   pixel of height goes to the lists, with Checkout always on screen. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .cashier-tab { padding: 8px 14px; font-size: 13px; }
+  .pos-products { padding: 8px 10px; gap: 6px; }
+  .search-bar input { padding-top: 7px; padding-bottom: 7px; }
+  .pos-filters select { padding: 6px 8px; }
+  .product-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; }
+  .product-card { height: 100px; padding: 8px 6px; }
+  .product-card:hover { transform: none; }
+  .product-price { font-size: 14px; }
+
+  :root { --navbar-height: 46px; }
+  .cart-header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
+  .cart-header-title { margin-bottom: 0; flex-shrink: 0; }
+  .cart-header h3 { font-size: 13.5px; }
+  .customer-select { flex: 1; min-width: 0; gap: 6px; }
+  .customer-select select { padding: 4px 8px; min-width: 0; }
+  .customer-select .btn-sm { min-height: 32px; padding: 4px 10px; }
+  /* Subtotal only matters next to the adjustments, so it shows with them. */
+  .cart-totals .total-row:first-child { display: none; }
+  .cart-totals:has(.cart-adjust-fields.open) .total-row:first-child { display: flex; }
+  .cart-items { padding: 2px 6px; }
+  .cart-item { padding: 7px 6px; gap: 6px; }
+  .cart-totals { padding: 6px 12px; }
+  .total-row { padding: 2px 0; font-size: 13px; }
+  .cart-adjust-toggle { display: flex; }
+  .cart-adjust-fields { display: none; }
+  .cart-adjust-fields.open { display: block; }
+  .total-row.grand-total { font-size: 16px; margin-top: 4px; padding-top: 6px; }
+  .cart-actions { padding: 6px 12px calc(6px + var(--safe-bottom)); gap: 8px; }
+  .cart-actions .btn { min-height: 38px; padding-top: 7px; padding-bottom: 7px; }
+}
+
+/* ════════════════ FINANCE: OVERHEAD, SHIPPING, SALARIES ════════════════ */
+.finance-alert {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--warning);
+  background: var(--warning-light);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.finance-alert > svg { flex-shrink: 0; margin-top: 1px; color: var(--warning); }
+.finance-alert.danger { border-color: var(--danger); background: var(--danger-light); }
+.finance-alert.danger > svg { color: var(--danger); }
+.finance-alert-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.finance-alert-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+
+.budget-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface2);
+  overflow: hidden;
+}
+.budget-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--success);
+  transition: width var(--t-md);
+}
+.budget-bar-fill.near { background: var(--warning); }
+.budget-bar-fill.over { background: var(--danger); }
+
+.overhead-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 0 20px;
+}
+
+.pl-shipping-note {
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  border: 1px dashed var(--border2);
+  background: var(--surface2);
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 760px;
+}
+.data-table tr.pl-separate-row td { color: var(--text-muted); font-style: italic; }
+
+/* ── Notification bell ── */
+.notif-wrap { position: relative; }
+.notif-btn { position: relative; }
+.notif-count {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: white;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+}
+.notif-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 180;
+  width: 360px;
+  max-width: calc(100vw - 24px);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.notif-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+.notif-readall {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: none;
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.notif-list { max-height: min(420px, 70vh); overflow-y: auto; overscroll-behavior: contain; }
+.notif-empty { padding: 28px 14px; text-align: center; color: var(--text-muted); font-size: 13px; }
+.notif-item {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  text-align: left;
+  font-family: inherit;
+  color: var(--text);
+  cursor: pointer;
+}
+.notif-item:hover { background: var(--surface2); }
+.notif-item.unread { background: var(--primary-light); }
+.notif-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.notif-item.warning .notif-dot { background: var(--warning); }
+.notif-item.danger .notif-dot { background: var(--danger); }
+.notif-item:not(.unread) .notif-dot { opacity: 0.3; }
+.notif-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.notif-title { font-size: 13.5px; font-weight: 700; }
+.notif-body { font-size: 12.5px; color: var(--text-muted); line-height: 1.4; }
+.notif-time { font-size: 11px; color: var(--text-light); margin-top: 2px; }
+
+@media (max-width: 768px) {
+  /* On a phone the panel spans the screen under the navbar. */
+  .notif-panel {
+    position: fixed;
+    top: calc(var(--navbar-height) + var(--safe-top) + 4px);
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+  .overhead-lists { grid-template-columns: 1fr; }
+}
+
+/* Compact inputs that sit inside table cells and section headers. */
+.cell-input {
+  padding: 6px 9px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-family: inherit;
+  background: var(--surface);
+  color: var(--text);
+}
+.cell-input:focus { outline: none; border-color: var(--primary); }
+.cell-input:disabled { background: var(--surface2); color: var(--text-muted); }

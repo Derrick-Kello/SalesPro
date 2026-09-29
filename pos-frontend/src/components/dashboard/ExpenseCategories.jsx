@@ -45,7 +45,7 @@ export default function ExpenseCategories() {
   }
 
   const { selectedIds, bulkDeleting, setBulkDeleting, toggle, toggleAll, allSelected, clear } =
-    useTableSelection(categories)
+    useTableSelection(categories.filter((c) => !c.isDefault))
 
   async function deleteSelected() {
     if (!selectedIds.length) return
@@ -88,15 +88,24 @@ export default function ExpenseCategories() {
             {!tableLoading && categories.length === 0 && <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>No categories yet</td></tr>}
             {!tableLoading && categories.map((c, idx) => (
               <tr key={c.id}>
-                <TableSelectCell checked={selectedIds.includes(c.id)} onChange={(v) => toggle(c.id, v)} />
+                {c.isDefault
+                  ? <td />
+                  : <TableSelectCell checked={selectedIds.includes(c.id)} onChange={(v) => toggle(c.id, v)} />}
                 <TableNumberCell index={idx} />
-                <td style={{ fontWeight: 600 }}>{c.name}</td>
+                <td style={{ fontWeight: 600 }}>
+                  {c.name}
+                  {c.isDefault && <span className="badge badge-info" style={{ marginLeft: 8, fontSize: 10.5 }} title="Built-in category; cannot be renamed or deleted">Default</span>}
+                </td>
                 <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{fmtDate(c.createdAt)}</td>
                 <td>
-                  <div className="action-group">
-                    <button className="icon-btn primary" title="Edit" onClick={() => openEdit(c)}><Pencil size={13} strokeWidth={2} /></button>
-                    <button className="icon-btn danger" title="Delete" onClick={() => remove(c.id)}><Trash2 size={13} strokeWidth={2} /></button>
-                  </div>
+                  {c.isDefault ? (
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Built in</span>
+                  ) : (
+                    <div className="action-group">
+                      <button className="icon-btn primary" title="Edit" onClick={() => openEdit(c)}><Pencil size={13} strokeWidth={2} /></button>
+                      <button className="icon-btn danger" title="Delete" onClick={() => remove(c.id)}><Trash2 size={13} strokeWidth={2} /></button>
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}

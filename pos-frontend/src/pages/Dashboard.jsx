@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import { usePermissions } from '../context/PermissionContext'
 import { ActiveTabContext } from '../hooks/useTabRefresh'
@@ -22,6 +22,10 @@ import CreateTransfer  from '../components/dashboard/CreateTransfer'
 import Transfers       from '../components/dashboard/Transfers'
 import Settings from '../components/dashboard/Settings'
 import AuditLogs from '../components/dashboard/AuditLogs'
+import Overhead from '../components/dashboard/Overhead'
+import Shipping from '../components/dashboard/Shipping'
+import Salaries from '../components/dashboard/Salaries'
+import { OPEN_TAB_EVENT } from '../components/NotificationBell'
 import { useAuth } from '../context/AuthContext'
 import {
   LayoutDashboard, Package2, Boxes, Users as UsersIcon,
@@ -29,7 +33,7 @@ import {
   Truck, DollarSign, PlusCircle, Tag, FileText, TrendingUp,
   AlertTriangle, Warehouse, List, Printer, GitBranch, ArrowRightLeft,
   ShoppingCart, Settings as SettingsIcon, ClipboardList, History, PackagePlus,
-  Layers, ShieldCheck,
+  Layers, ShieldCheck, PieChart, Wallet, CalendarCheck, Banknote,
 } from 'lucide-react'
 
 const SIDEBAR = [
@@ -64,9 +68,24 @@ const SIDEBAR = [
   {
     label: 'Expenses', icon: DollarSign, perm: 'expenses.view',
     children: [
+      { key: 'expenses-overhead',   label: 'Overhead & Budget',  icon: PieChart, perm: 'overhead.view' },
       { key: 'expenses-all',        label: 'All Expenses',       icon: FileText },
       { key: 'expenses-create',     label: 'Create Expense',     icon: PlusCircle, perm: 'expenses.create' },
       { key: 'expenses-categories', label: 'Expense Categories', icon: Tag, perm: 'expense_categories.manage' },
+    ],
+  },
+  {
+    label: 'Shipping', icon: Truck, perm: 'shipping.view',
+    children: [
+      { key: 'shipping-history',  label: 'Shipping History',  icon: Truck },
+      { key: 'shipping-expenses', label: 'Shipping Expenses', icon: Wallet },
+    ],
+  },
+  {
+    label: 'Salaries', icon: Banknote, perm: 'salaries.view',
+    children: [
+      { key: 'salaries-sheet',   label: 'Salary Sheet', icon: UsersIcon },
+      { key: 'salaries-payouts', label: 'Payouts',      icon: CalendarCheck },
     ],
   },
   {
@@ -83,6 +102,7 @@ const SIDEBAR = [
       { key: 'report-payments',    label: 'Payments',      icon: DollarSign },
       { key: 'report-sales',       label: 'Sales Report',  icon: Receipt },
       { key: 'report-profit-loss', label: 'Profit & Loss', icon: TrendingUp },
+      { key: 'report-shipping',    label: 'Shipping',      icon: Truck, perm: 'shipping.view' },
       { key: 'report-stock',       label: 'Stock Alerts',  icon: AlertTriangle },
       { key: 'report-users',       label: 'User Report',   icon: UserCog },
       { key: 'report-warehouse',   label: 'Warehouse',     icon: Warehouse },
@@ -97,6 +117,7 @@ const REPORT_MAP = {
   'report-payments':    'payments',
   'report-sales':       'sales-report',
   'report-profit-loss': 'profit-loss',
+  'report-shipping':    'shipping-report',
   'report-stock':       'stock-alerts',
   'report-users':       'user-report',
   'report-warehouse':   'warehouse-report',
@@ -120,6 +141,11 @@ const TAB_COMPONENTS = {
   'expenses-all':        () => <AllExpenses />,
   'expenses-create':     () => <AllExpenses />,
   'expenses-categories': () => <ExpenseCategories />,
+  'expenses-overhead':   () => <Overhead />,
+  'shipping-history':    () => <Shipping view="history" />,
+  'shipping-expenses':   () => <Shipping view="expenses" />,
+  'salaries-sheet':      () => <Salaries view="sheet" />,
+  'salaries-payouts':    () => <Salaries view="payouts" />,
   'branches':            () => <Branches />,
   'warehouses':          () => <Warehouses />,
   'purchase-receive':    () => <PurchaseReceive />,
@@ -151,8 +177,24 @@ export default function Dashboard() {
   const { user } = useAuth()
   const [active, setActive] = useState('overview')
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [expanded, setExpanded] = useState({ Products: true, Purchase: false, Sales: true, People: false, Reports: false, Expenses: false })
+  const location = useLocation()
+  const [expanded, setExpanded] = useState({ Products: true, Purchase: false, Sales: true, People: false, Reports: false, Expenses: false, Shipping: false, Salaries: false })
   const [visited, setVisited] = useState(() => new Set(['overview']))
+
+  // Notifications open a tab: directly while here, or via router state from another page.
+  useEffect(() => {
+    const onOpen = (e) => openTab(e.detail)
+    window.addEventListener(OPEN_TAB_EVENT, onOpen)
+    if (location.state?.tab) openTab(location.state.tab)
+    return () => window.removeEventListener(OPEN_TAB_EVENT, onOpen)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  function openTab(key) {
+    const group = SIDEBAR.find((g) => g.children?.some((c) => c.key === key))
+    if (group) setExpanded((e) => ({ ...e, [group.label]: true }))
+    navigate(key)
+  }
 
   function toggleGroup(label) {
     setExpanded(e => ({ ...e, [label]: !e[label] }))
