@@ -114,7 +114,6 @@ export default function Register() {
   /** Phone portrait: the cart is a bottom sheet opened from the cart bar. */
   const [cartOpen, setCartOpen] = useState(false)
   /** Short landscape screens fold discount/tax/shipping away to keep Checkout in view. */
-  const [adjustOpen, setAdjustOpen] = useState(false)
   const scanTimerRef = useRef(null)
   const lastKeyTime  = useRef(0)
   const submittingRef = useRef(false) // hard guard against double-submit
@@ -505,7 +504,6 @@ export default function Register() {
     m[i.productId] = (m[i.productId] || 0) + i.quantity
     return m
   }, {})
-  const adjustmentsSet = Number(discount) > 0 || Number(taxInput) > 0 || Number(shippingInput) > 0
   const tax        = Number(taxInput) || 0
   const shippingAmt = Number(shippingInput) || 0
   const grandTotal = Math.max(0, subtotal - Number(discount)) + tax + shippingAmt
@@ -1069,19 +1067,7 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
             <span>Subtotal</span>
             <span>{fmt(subtotal)}</span>
           </div>
-          <button
-            type="button"
-            className={'cart-adjust-toggle' + (adjustOpen ? ' open' : '')}
-            onClick={() => setAdjustOpen((o) => !o)}
-            aria-expanded={adjustOpen}
-          >
-            <span>Discount, tax, shipping</span>
-            <span className="cart-adjust-toggle-state">
-              {adjustmentsSet ? 'Applied' : 'Add'}
-              <ChevronDown size={14} strokeWidth={2.2} />
-            </span>
-          </button>
-          <div className={'cart-adjust-fields' + (adjustOpen ? ' open' : '')}>
+          <div className="cart-adjust-fields">
             <div className="total-row">
               <span>Discount ({currency.symbol})</span>
               <div className="discount-input">

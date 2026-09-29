@@ -445,6 +445,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         { label: 'SKU lines', value: num(r.distinctSkus) },
         { label: 'Pieces on shelves', value: num(r.totalPieces) },
         { label: 'Stock value (cost)', value: money(r.totalStockValue) },
+        { label: 'Overhead in stock', value: money(r.totalOverhead ?? 0) },
         { label: 'Stock value (retail)', value: money(r.totalRetailValue) },
         { label: 'Low stock lines', value: num(r.lowStockLines) },
       ],
@@ -491,11 +492,11 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         title: 'Branch profiles and figures',
         columns: [
           '#', 'Branch', 'Location', 'Phone', 'Status', 'Opened', 'Staff', 'Warehouses',
-          'SKU lines', 'Pieces', 'Stock value', 'Low lines', 'Sales', 'Revenue', 'Expenses',
+          'SKU lines', 'Pieces', 'Stock value', 'Overhead', 'Low lines', 'Sales', 'Revenue', 'Expenses',
         ],
         align: [
           'right', 'left', 'left', 'left', 'left', 'left', 'right', 'right',
-          'right', 'right', 'right', 'right', 'right', 'right', 'right',
+          'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right',
         ],
         rows: sums.map((b, i) => [
           i + 1,
@@ -509,6 +510,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
           num(b.distinctSkus),
           num(b.totalPieces),
           money(b.totalStockValue),
+          money(b.totalOverhead ?? 0),
           num(b.lowStockLines),
           num(b.salesCount),
           money(b.salesRevenue),
@@ -522,6 +524,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
               sum(sums, (b) => b.distinctSkus),
               sum(sums, (b) => b.totalPieces),
               money(sum(sums, (b) => b.totalStockValue)),
+              money(sum(sums, (b) => b.totalOverhead)),
               sum(sums, (b) => b.lowStockLines),
               sum(sums, (b) => b.salesCount),
               money(sum(sums, (b) => b.salesRevenue)),

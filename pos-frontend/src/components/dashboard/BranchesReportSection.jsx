@@ -87,12 +87,13 @@ export default function BranchesReportSection({ data, fmt, title }) {
       skus: acc.skus + num(b.distinctSkus),
       qty: acc.qty + num(b.totalPieces),
       stockValue: acc.stockValue + num(b.totalStockValue),
+      overhead: acc.overhead + num(b.totalOverhead),
       salesCount: acc.salesCount + num(b.salesCount),
       revenue: acc.revenue + num(b.salesRevenue),
       expenses: acc.expenses + num(b.totalExpenses),
       low: acc.low + num(b.lowStockLines),
     }),
-    { staff: 0, warehouses: 0, skus: 0, qty: 0, stockValue: 0, salesCount: 0, revenue: 0, expenses: 0, low: 0 }
+    { staff: 0, warehouses: 0, skus: 0, qty: 0, stockValue: 0, overhead: 0, salesCount: 0, revenue: 0, expenses: 0, low: 0 }
   )
   const lineTotals = filteredLines.reduce(
     (acc, p) => ({ qty: acc.qty + num(p.quantity), value: acc.value + num(p.lineCostValue) }),
@@ -176,6 +177,7 @@ export default function BranchesReportSection({ data, fmt, title }) {
                   <th style={{ textAlign: 'right' }}>SKU lines</th>
                   <th style={{ textAlign: 'right' }}>Pieces</th>
                   <th style={{ textAlign: 'right' }}>Stock value</th>
+                  <th style={{ textAlign: 'right' }}>Overhead</th>
                   <th style={{ textAlign: 'right' }}>Low lines</th>
                   <th style={{ textAlign: 'right' }}>Sales</th>
                   <th style={{ textAlign: 'right' }}>Revenue</th>
@@ -185,7 +187,7 @@ export default function BranchesReportSection({ data, fmt, title }) {
               <tbody>
                 {filteredSums.length === 0 && (
                   <tr>
-                    <td colSpan={14} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
+                    <td colSpan={15} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
                       No branches match this search.
                     </td>
                   </tr>
@@ -213,6 +215,7 @@ export default function BranchesReportSection({ data, fmt, title }) {
                     <td style={{ textAlign: 'right' }}>{num(b.distinctSkus)}</td>
                     <td style={{ textAlign: 'right' }}>{num(b.totalPieces)}</td>
                     <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(b.totalStockValue)}</td>
+                    <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(b.totalOverhead ?? 0)}</td>
                     <td style={{ textAlign: 'right', color: num(b.lowStockLines) ? 'var(--warning)' : undefined }}>
                       {num(b.lowStockLines)}
                     </td>
@@ -231,6 +234,7 @@ export default function BranchesReportSection({ data, fmt, title }) {
                     <td style={{ textAlign: 'right' }}>{branchTotals.skus}</td>
                     <td style={{ textAlign: 'right' }}>{branchTotals.qty}</td>
                     <td style={{ textAlign: 'right' }}>{fmt(branchTotals.stockValue)}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(branchTotals.overhead)}</td>
                     <td style={{ textAlign: 'right' }}>{branchTotals.low}</td>
                     <td style={{ textAlign: 'right' }}>{branchTotals.salesCount}</td>
                     <td style={{ textAlign: 'right' }}>{fmt(branchTotals.revenue)}</td>
@@ -441,6 +445,7 @@ export default function BranchesReportSection({ data, fmt, title }) {
               { label: 'SKU lines', value: num(r.distinctSkus) },
               { label: 'Pieces on shelves', value: num(r.totalPieces) },
               { label: 'Value at cost', value: fmt(r.totalStockValue) },
+              { label: 'Overhead in stock', value: fmt(r.totalOverhead ?? 0) },
               { label: 'Value at retail', value: fmt(r.totalRetailValue) },
               { label: 'Low stock lines', value: num(r.lowStockLines), tone: 'warning' },
               {

@@ -716,7 +716,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         branchId: scopeBranchId ?? null,
         rollup: {
           branchesListed: 0, activeBranches: 0, distinctSkus: 0, totalPieces: 0,
-          totalStockValue: 0, totalRetailValue: 0, lowStockLines: 0,
+          totalStockValue: 0, totalOverhead: 0, totalRetailValue: 0, lowStockLines: 0,
           salesCount: 0, salesRevenue: 0, itemsSold: 0, totalExpenses: 0, staffCount: 0,
           unassignedStaff: 0, unlinkedWarehouses: 0,
         },
@@ -750,6 +750,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
                COUNT(*) FILTER (WHERE bi.quantity > 0)::int AS "skuCount",
                COALESCE(SUM(bi.quantity), 0)::int AS "pieces",
                COALESCE(SUM(bi.quantity * (COALESCE(p."costPrice", 0) + COALESCE(p."costPriceExpenses", 0))), 0)::double precision AS "costTotal",
+               COALESCE(SUM(bi.quantity * COALESCE(p."costPriceExpenses", 0)), 0)::double precision AS "overheadTotal",
                COALESCE(SUM(bi.quantity * COALESCE(p.price, 0)), 0)::double precision AS "retailTotal",
                COUNT(*) FILTER (WHERE bi.quantity <= bi."lowStockAlert")::int AS "lowLines"
         FROM branch_inventory bi
@@ -860,6 +861,8 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         distinctSkus: Number(st.skuCount ?? 0),
         totalPieces: pieces,
         totalStockValue: Number(st.costTotal ?? 0),
+        /** Product overhead (costPriceExpenses) carried by the stock on this outlet's shelves. */
+        totalOverhead: Number(st.overheadTotal ?? 0),
         totalRetailValue: Number(st.retailTotal ?? 0),
         lowStockLines: Number(st.lowLines ?? 0),
         salesCount,
@@ -947,6 +950,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         distinctSkus: total((s) => s.distinctSkus),
         totalPieces: total((s) => s.totalPieces),
         totalStockValue: total((s) => s.totalStockValue),
+        totalOverhead: total((s) => s.totalOverhead),
         totalRetailValue: total((s) => s.totalRetailValue),
         lowStockLines: total((s) => s.lowStockLines),
         salesCount,

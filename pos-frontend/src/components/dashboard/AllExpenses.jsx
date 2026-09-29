@@ -29,8 +29,7 @@ export default function AllExpenses() {
   const [modal, setModal]               = useState(false)
   const [form, setForm]                 = useState(EMPTY)
   const [editId, setEditId]             = useState(null)
-  const [startDate, setStartDate]       = useState('')
-  const [endDate, setEndDate]           = useState('')
+  const [filterDate, setFilterDate]     = useState('')
   const [filterCat, setFilterCat]       = useState('')
   const [tableLoading, setTableLoading] = useState(true)
   const [filtering, setFiltering]       = useState(false)
@@ -42,8 +41,10 @@ export default function AllExpenses() {
     }
     try {
       const params = new URLSearchParams()
-      if (startDate) params.append('startDate', startDate)
-      if (endDate)   params.append('endDate', endDate)
+      if (filterDate) {
+        params.append('startDate', filterDate)
+        params.append('endDate', filterDate)
+      }
       if (filterCat) params.append('categoryId', filterCat)
       if (selectedBranchId) params.append('branchId', selectedBranchId)
       const [exp, cats] = await Promise.all([
@@ -109,8 +110,7 @@ export default function AllExpenses() {
           <option value="">All Categories</option>
           {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} />
-        <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} />
+        <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} />
         <button className="btn btn-outline" onClick={() => load(true)} disabled={filtering} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
           {filtering
             ? <span className="spin" style={{ display: 'inline-block', width: 13, height: 13, border: '2px solid var(--border2)', borderTopColor: 'var(--primary)', borderRadius: '50%' }} />

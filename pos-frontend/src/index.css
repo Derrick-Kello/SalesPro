@@ -1626,31 +1626,6 @@ body {
 
 .total-row span:last-child { font-weight: 600; color: var(--text); }
 
-/* Phones only: the three inputs fold away so the item list keeps its room. */
-.cart-adjust-toggle {
-  display: none;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 0;
-  border: none;
-  background: none;
-  font-family: inherit;
-  font-size: 13px;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.cart-adjust-toggle-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 700;
-  color: var(--primary);
-}
-
-.cart-adjust-toggle.open svg { transform: rotate(180deg); }
-
 .total-row.grand-total {
   font-size: 19px;
   font-weight: 900;
@@ -2421,9 +2396,6 @@ input, textarea, [contenteditable], .data-table, .receipt-print {
   .cart-line-price input { width: 72px; padding: 8px 0; }
   .discount-input input { width: 110px; }
   .cart-totals { padding: 10px 16px; }
-  .cart-adjust-toggle { display: flex; }
-  .cart-adjust-fields { display: none; }
-  .cart-adjust-fields.open { display: block; }
 }
 
 @keyframes cartBump {
@@ -2451,16 +2423,10 @@ input, textarea, [contenteditable], .data-table, .receipt-print {
   .customer-select { flex: 1; min-width: 0; gap: 6px; }
   .customer-select select { padding: 4px 8px; min-width: 0; }
   .customer-select .btn-sm { min-height: 32px; padding: 4px 10px; }
-  /* Subtotal only matters next to the adjustments, so it shows with them. */
-  .cart-totals .total-row:first-child { display: none; }
-  .cart-totals:has(.cart-adjust-fields.open) .total-row:first-child { display: flex; }
   .cart-items { padding: 2px 6px; }
   .cart-item { padding: 7px 6px; gap: 6px; }
   .cart-totals { padding: 6px 12px; }
   .total-row { padding: 2px 0; font-size: 13px; }
-  .cart-adjust-toggle { display: flex; }
-  .cart-adjust-fields { display: none; }
-  .cart-adjust-fields.open { display: block; }
   .total-row.grand-total { font-size: 16px; margin-top: 4px; padding-top: 6px; }
   .cart-actions { padding: 6px 12px calc(6px + var(--safe-bottom)); gap: 8px; }
   .cart-actions .btn { min-height: 38px; padding-top: 7px; padding-bottom: 7px; }
