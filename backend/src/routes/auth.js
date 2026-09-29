@@ -15,17 +15,20 @@ const USER_INCLUDE = {
   branch: { select: { id: true, name: true } },
 };
 
-// Usernames are compared trimmed and case-insensitively. Older accounts were
-// saved exactly as typed ("Jane", "jane "), so an exact match wins if several
-// rows differ only by case.
+// Usernames are compared trimmed and case-insensitively on BOTH sides. Older
+// accounts were saved exactly as typed ("Lizzy ", "Jane"), so the stored value
+// has to be trimmed too. An exact match wins if several rows collapse together.
 async function findLoginUser(rawUsername) {
   const typed = String(rawUsername).trim();
+  const rows = await prisma.$queryRaw`
+    SELECT id FROM users WHERE lower(btrim(username)) = ${normalizeUsername(typed)}`;
+  if (rows.length === 0) return null;
   const matches = await prisma.user.findMany({
-    where: { username: { equals: normalizeUsername(typed), mode: "insensitive" } },
+    where: { id: { in: rows.map((r) => r.id) } },
     include: USER_INCLUDE,
   });
-  if (matches.length <= 1) return matches[0] || null;
-  return matches.find((u) => u.username === typed) || null;
+  if (matches.length === 1) return matches[0];
+  return matches.find((u) => u.username.trim() === typed) || null;
 }
 
 // Signs a JWT and builds the user object the frontend stores. The token

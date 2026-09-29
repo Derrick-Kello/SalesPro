@@ -96,11 +96,9 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
 
   try {
     // Case-insensitive so "Jane" cannot be created next to an existing "jane".
-    const taken = await prisma.user.findFirst({
-      where: { username: { equals: username, mode: "insensitive" } },
-      select: { id: true },
-    });
-    if (taken) return res.status(409).json({ error: "Username already exists" });
+    const taken = await prisma.$queryRaw`
+      SELECT id FROM users WHERE lower(btrim(username)) = ${username} LIMIT 1`;
+    if (taken.length) return res.status(409).json({ error: "Username already exists" });
 
     // New users get a one-time code and must pick their own password on first login.
     const tempPassword = generateTempPassword();
