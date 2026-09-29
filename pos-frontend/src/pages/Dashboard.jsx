@@ -59,10 +59,10 @@ const SIDEBAR = [
   { key: 'branches',   label: 'Branches',   icon: GitBranch, perm: 'branches.view' },
   { key: 'warehouses', label: 'Warehouses', icon: Warehouse, perm: 'warehouses.view' },
   {
-    label: 'Purchase', icon: ClipboardList, perm: 'inventory.view',
+    label: 'Purchase', icon: ClipboardList, perm: 'purchases.view',
     children: [
-      { key: 'purchase-receive', label: 'Receive stock', icon: PackagePlus, perm: 'inventory.adjust' },
-      { key: 'purchase-history', label: 'Receipt history', icon: History },
+      { key: 'purchase-receive', label: 'Receive stock', icon: PackagePlus, perm: 'purchases.receive' },
+      { key: 'purchase-history', label: 'Receipt history', icon: History, perm: 'purchases.view' },
     ],
   },
   {

@@ -309,7 +309,7 @@ function auditReceipt(req, dest, payload) {
  */
 router.post(
   "/warehouse-receipts",
-  checkPermission("inventory.adjust"),
+  checkPermission("purchases.receive"),
   async (req, res) => {
     const { warehouseId, branchId, productId, quantity, supplier, note, tagId, tagName, isPaid, paymentStatus } =
       req.body;
@@ -363,7 +363,7 @@ router.post(
  */
 router.post(
   "/warehouse-receipts/bulk",
-  checkPermission("inventory.adjust"),
+  checkPermission("purchases.receive"),
   async (req, res) => {
     const { warehouseId, branchId, lines } = req.body;
 
@@ -500,7 +500,7 @@ function withDestination(row, branchNameById) {
  * List receipt lines (newest first). Managers see their own branch's receipts
  * and the warehouses sitting on that branch.
  */
-router.get("/warehouse-receipts", async (req, res) => {
+router.get("/warehouse-receipts", checkPermission("purchases.view"), async (req, res) => {
   try {
     const warehouseIdParam = parseId(req.query.warehouseId);
     const branchIdParam = parseId(req.query.branchId);
@@ -710,7 +710,7 @@ async function updateReceiptInTransaction(tx, row, patch, userId) {
   });
 }
 
-router.patch("/warehouse-receipts/bulk-edit", checkPermission("inventory.adjust"), async (req, res) => {
+router.patch("/warehouse-receipts/bulk-edit", checkPermission("purchases.edit"), async (req, res) => {
   const linePatches = Array.isArray(req.body?.lines) ? req.body.lines : [];
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((x) => parseInt(x, 10)).filter(Number.isFinite) : [];
   const supplier = req.body?.supplier != null ? String(req.body.supplier).trim() : undefined;
@@ -777,7 +777,7 @@ router.patch("/warehouse-receipts/bulk-edit", checkPermission("inventory.adjust"
   }
 });
 
-router.post("/warehouse-receipts/bulk-payment", checkPermission("inventory.adjust"), async (req, res) => {
+router.post("/warehouse-receipts/bulk-payment", checkPermission("purchases.edit"), async (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((x) => parseInt(x, 10)).filter(Number.isFinite) : [];
   if (!ids.length) return res.status(400).json({ error: "ids is required" });
   const status = normalizePurchaseStatus(req.body?.paymentStatus);
@@ -807,7 +807,7 @@ router.post("/warehouse-receipts/bulk-payment", checkPermission("inventory.adjus
   }
 });
 
-router.post("/warehouse-receipts/bulk-return", checkPermission("inventory.adjust"), async (req, res) => {
+router.post("/warehouse-receipts/bulk-return", checkPermission("purchases.edit"), async (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((x) => parseInt(x, 10)).filter(Number.isFinite) : [];
   if (!ids.length) return res.status(400).json({ error: "ids is required" });
   const reason = String(req.body?.note || "Purchase return").trim();
@@ -879,7 +879,7 @@ async function deleteReceiptInTransaction(tx, row) {
   await tx.warehouseStockReceipt.delete({ where: { id: row.id } });
 }
 
-router.post("/warehouse-receipts/bulk-delete", checkPermission("inventory.adjust"), async (req, res) => {
+router.post("/warehouse-receipts/bulk-delete", checkPermission("purchases.delete"), async (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((x) => parseInt(x, 10)).filter(Number.isFinite) : [];
   if (!ids.length) return res.status(400).json({ error: "ids is required" });
 
@@ -923,7 +923,7 @@ router.post("/warehouse-receipts/bulk-delete", checkPermission("inventory.adjust
  */
 router.delete(
   "/warehouse-receipts/:id",
-  checkPermission("inventory.adjust"),
+  checkPermission("purchases.delete"),
   async (req, res) => {
     const id = parseId(req.params.id);
     if (!id) {
