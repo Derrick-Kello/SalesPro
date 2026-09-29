@@ -4,6 +4,7 @@ import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import CashierPage from './pages/CashierPage'
 import PurchaseMotherDetailsPage from './pages/PurchaseMotherDetailsPage'
+import ChangePasswordPage from './pages/ChangePasswordPage'
 import { useAuth } from './context/AuthContext'
 import { AuthProvider } from './context/AuthContext'
 import { BranchProvider } from './context/BranchContext'
@@ -44,8 +45,9 @@ class AppErrorBoundary extends React.Component {
 }
 
 function ProtectedRoute({ children }) {
-  const { token } = useAuth()
+  const { token, user } = useAuth()
   if (!token) return <Navigate to="/login" replace />
+  if (user?.mustChangePassword) return <Navigate to="/change-password" replace />
   return children
 }
 
@@ -55,10 +57,14 @@ function defaultPath(role) {
 
 function AppRoutes() {
   const { token, user } = useAuth()
-  const dest = defaultPath(user?.role)
+  const dest = user?.mustChangePassword ? '/change-password' : defaultPath(user?.role)
   return (
     <Routes>
       <Route path="/login" element={!token ? <Login /> : <Navigate to={dest} replace />} />
+      <Route path="/change-password" element={
+        !token ? <Navigate to="/login" replace />
+          : user?.mustChangePassword ? <ChangePasswordPage /> : <Navigate to={dest} replace />
+      } />
       <Route path="/dashboard" element={
         <ProtectedRoute><Dashboard /></ProtectedRoute>
       } />

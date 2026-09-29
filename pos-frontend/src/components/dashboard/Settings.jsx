@@ -13,6 +13,7 @@ import {
 import { useAlert } from '../../context/AlertContext'
 import { fmtDate } from '../../utils/dateFormat'
 import InstallGuide from '../InstallGuide'
+import PasswordInput from '../PasswordInput'
 
 const BUILT_IN_ROLES = ['ADMIN', 'MANAGER', 'CASHIER']
 const BUILT_IN_LABELS = { MANAGER: 'Manager', CASHIER: 'Cashier' }
@@ -702,7 +703,7 @@ export default function Settings() {
           </div>
           <div className="form-group">
             <label>New Password <span style={{ color: 'var(--text-light)', fontWeight: 400 }}>(leave blank to keep current)</span></label>
-            <input type="password" value={editForm.password} onChange={e => setEditForm(f => ({ ...f, password: e.target.value }))} placeholder="••••••••" />
+            <PasswordInput value={editForm.password} onChange={e => setEditForm(f => ({ ...f, password: e.target.value }))} placeholder="••••••••" />
           </div>
           {editError && <div className="error-message">{editError}</div>}
         </Modal>

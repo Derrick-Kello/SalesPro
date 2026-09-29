@@ -2160,6 +2160,36 @@ input, textarea, [contenteditable], .data-table, .receipt-print {
   font-size: 13.5px;
 }
 
+/* ── Navbar user chip opens My settings ── */
+.nav-user-btn {
+  border: none;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  padding: 4px 8px 4px 4px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.nav-user-btn:hover { background: var(--surface2); }
+
+/* ── Password show/hide ── */
+.password-input { position: relative; }
+.password-input input { padding-right: 44px; }
+.password-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 44px;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.password-toggle:hover { color: var(--text); }
+
 /* ═══════════════ PHONES ═══════════════ */
 @media (max-width: 768px) {
   /* iOS zooms the whole page when focusing an input under 16px. That zoom is

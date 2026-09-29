@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../context/AuthContext'
 import { ShoppingBag, Zap, BarChart3, Users, ShieldCheck } from 'lucide-react'
+import PasswordInput from '../components/PasswordInput'
 
 const FEATURES = [
   { icon: Zap,          text: 'Lightning-fast checkout experience' },
@@ -23,8 +24,13 @@ export default function Login() {
     setError('')
     setLoading(true)
     try {
-      const data = await api.post('/auth/login', form)
+      const data = await api.post('/auth/login', { ...form, username: form.username.trim() })
       login(data)
+      if (data.user.mustChangePassword) {
+        // Pass the code along so they do not have to type it twice.
+        navigate('/change-password', { replace: true, state: { tempPassword: form.password } })
+        return
+      }
       navigate(data.user.role === 'CASHIER' ? '/cashier' : '/dashboard', { replace: true })
     } catch (err) {
       setError(err.message || 'Invalid credentials. Please try again.')
@@ -82,13 +88,15 @@ export default function Login() {
                 required
                 autoFocus
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
               />
             </div>
 
             <div className="form-group">
               <label>Password</label>
-              <input
-                type="password"
+              <PasswordInput
                 value={form.password}
                 onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
                 placeholder="Enter your password"

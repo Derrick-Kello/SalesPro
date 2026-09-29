@@ -1,5 +1,7 @@
 const jwt = require("jsonwebtoken");
 
+const PASSWORD_CHANGE_PATHS = ["/api/auth/change-password", "/api/auth/me"];
+
 const authenticate = (req, res, next) => {
   const authHeader = req.headers.authorization;
 
@@ -12,6 +14,10 @@ const authenticate = (req, res, next) => {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     req.user = decoded;
+    // A temporary password only unlocks the change-password screen.
+    if (decoded.mustChangePassword && !PASSWORD_CHANGE_PATHS.includes(req.baseUrl + req.path)) {
+      return res.status(403).json({ error: "Change your temporary password to continue", code: "MUST_CHANGE_PASSWORD" });
+    }
     next();
   } catch (err) {
     return res.status(401).json({ error: "Invalid or expired token" });

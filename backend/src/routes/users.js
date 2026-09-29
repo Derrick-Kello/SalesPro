@@ -6,6 +6,7 @@ const prisma = require("../prisma/client");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { getUserBranchIds } = require("../utils/branchScope");
 const { logAudit } = require("../utils/auditLogger");
+const { generateTempPassword, normalizeUsername } = require("../utils/credentials");
 
 const router = express.Router();
 
@@ -59,10 +60,14 @@ router.get("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission
 
 // Create user - supports multi-branch assignment
 router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.create"), async (req, res) => {
-  const { username, password, fullName, role, branchId, branchIds } = req.body;
+  const { fullName, role, branchId, branchIds } = req.body;
+  const username = normalizeUsername(req.body.username);
 
-  if (!username || !password || !fullName) {
-    return res.status(400).json({ error: "Username, password, and full name are required" });
+  if (!username || !fullName) {
+    return res.status(400).json({ error: "Username and full name are required" });
+  }
+  if (/\s/.test(username)) {
+    return res.status(400).json({ error: "Username cannot contain spaces" });
   }
 
   // Parse and normalize assigned branch IDs
@@ -90,13 +95,23 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
   }
 
   try {
-    const hashed = await bcrypt.hash(password, 10);
+    // Case-insensitive so "Jane" cannot be created next to an existing "jane".
+    const taken = await prisma.user.findFirst({
+      where: { username: { equals: username, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (taken) return res.status(409).json({ error: "Username already exists" });
+
+    // New users get a one-time code and must pick their own password on first login.
+    const tempPassword = generateTempPassword();
+    const hashed = await bcrypt.hash(tempPassword, 10);
     const primaryBranchId = targetBranchIds[0] ?? (branchId ? parseInt(branchId, 10) : null);
 
     const user = await prisma.user.create({
       data: {
         username,
         password: hashed,
+        mustChangePassword: true,
         fullName,
         role: role || "CASHIER",
         branchId: primaryBranchId,
@@ -125,7 +140,7 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
       branchId: primaryBranchId,
     });
 
-    res.status(201).json(user);
+    res.status(201).json({ ...user, tempPassword });
   } catch (err) {
     if (err.code === "P2002") {
       return res.status(409).json({ error: "Username already exists" });
@@ -137,7 +152,7 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
 
 // Update user
 router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.edit"), async (req, res) => {
-  const { fullName, role, password, isActive, branchId, branchIds } = req.body;
+  const { fullName, role, password, isActive, branchId, branchIds, resetPassword } = req.body;
   const id = parseInt(req.params.id, 10);
 
   try {
@@ -176,7 +191,16 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
     if (fullName) data.fullName = fullName;
     if (role) data.role = role;
     if (isActive !== undefined) data.isActive = isActive;
-    if (password) data.password = await bcrypt.hash(password, 10);
+    // Any password an admin sets is temporary: the user picks their own on next login.
+    let tempPassword;
+    if (resetPassword) {
+      tempPassword = generateTempPassword();
+      data.password = await bcrypt.hash(tempPassword, 10);
+      data.mustChangePassword = true;
+    } else if (password) {
+      data.password = await bcrypt.hash(password, 10);
+      data.mustChangePassword = true;
+    }
 
     if (branchIds !== undefined) {
       const cleanIds = Array.isArray(branchIds)
@@ -220,11 +244,12 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
         role: user.role,
         isActive: user.isActive,
         branchId: user.branchId,
+        passwordReset: !!data.password,
       },
       branchId: user.branchId,
     });
 
-    res.json(user);
+    res.json(tempPassword ? { ...user, tempPassword } : user);
   } catch (err) {
     console.error("[users.update]", err);
     res.status(500).json({ error: "Could not update user" });

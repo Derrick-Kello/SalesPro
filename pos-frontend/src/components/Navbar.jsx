@@ -4,11 +4,12 @@ import { useBranch } from '../context/BranchContext'
 import { useCurrency } from '../context/CurrencyContext'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import { LogOut, ShoppingBag, GitBranch, Coins } from 'lucide-react'
+import { LogOut, ShoppingBag, GitBranch, Coins, Settings } from 'lucide-react'
 import OfflineStatus from './OfflineStatus'
 import OfflineQueueModal from './OfflineQueueModal'
 import InstallButton from './InstallButton'
 import NotificationBell from './NotificationBell'
+import AccountSettings from './AccountSettings'
 
 const ROLE_LABELS = {
   ADMIN: 'Administrator',
@@ -31,6 +32,7 @@ export default function Navbar({ extra }) {
   const { currency, setCurrency, currencies } = useCurrency()
   const [branches, setBranches] = useState([])
   const [queueOpen, setQueueOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
   const canSelectBranch =
     (user?.role === 'ADMIN' || user?.role === 'BRANCH_MANAGER' || (user?.branchIds && user.branchIds.length > 1)) &&
@@ -94,13 +96,21 @@ export default function Navbar({ extra }) {
           </select>
         </div>
 
-        <div className="nav-user">
+        <button
+          type="button"
+          className="nav-user nav-user-btn"
+          onClick={() => setSettingsOpen(true)}
+          title="My settings: password and app install"
+          aria-label="Open my settings"
+        >
           <div className="nav-avatar">{getInitials(user?.fullName)}</div>
           <div className="nav-user-info">
             <span className="nav-user-name">{user?.fullName}</span>
             <span className="nav-user-role">{ROLE_LABELS[user?.role] ?? user?.role}</span>
           </div>
-        </div>
+          <Settings size={15} strokeWidth={2} color="var(--text-muted)" />
+        </button>
+        {settingsOpen && <AccountSettings onClose={() => setSettingsOpen(false)} />}
 
         <button onClick={handleLogout} className="btn btn-ghost btn-sm nav-signout" title="Sign out" aria-label="Sign out">
           <LogOut size={14} strokeWidth={2.2} /> <span className="nav-signout-label">Sign Out</span>

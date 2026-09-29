@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useBranch } from "@/components/BranchProvider";
+import { PasswordField } from "@/components/PasswordField";
 
 export default function LoginPage() {
 	return (
@@ -69,9 +70,8 @@ function LoginInner() {
 					onChange={setEmail}
 					autoComplete="email"
 				/>
-				<Field
+				<PasswordField
 					label="Password"
-					type="password"
 					value={password}
 					onChange={setPassword}
 					autoComplete="current-password"

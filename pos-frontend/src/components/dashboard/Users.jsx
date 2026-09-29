@@ -6,13 +6,14 @@ import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
-import { Plus, Pencil, UserX } from 'lucide-react'
+import { Plus, Pencil, UserX, KeyRound } from 'lucide-react'
 import { useTableSelection } from '../../hooks/useTableSelection'
 import { TableBulkBar, TableNumberCell, TableSelectCell, TableSelectHeader } from '../table/TableColumns'
 import { bulkDeleteLoop } from '../../utils/bulkDelete'
 import { useAlert } from '../../context/AlertContext'
+import TempPasswordNotice from '../TempPasswordNotice'
 
-const EMPTY = { fullName: '', username: '', password: '', role: 'CASHIER', branchId: '', branchIds: [] }
+const EMPTY = { fullName: '', username: '', role: 'CASHIER', branchId: '', branchIds: [] }
 
 const BUILT_IN_ROLES = [
   { key: 'CASHIER', label: 'Cashier' },
@@ -40,6 +41,8 @@ export default function Users() {
   const [editId, setEditId]             = useState(null)
   const [tableLoading, setTableLoading] = useState(true)
   const [saving, saveError, runSave, setSaveError] = useAsync()
+  const [issued, setIssued]             = useState(null) // { fullName, username, tempPassword }
+  const [resetting, setResetting]       = useState(false)
 
   // Branch Manager cannot create or assign ADMIN accounts
   const availableBuiltInRoles = isBranchManager
@@ -100,7 +103,6 @@ export default function Users() {
     setForm({
       fullName: u.fullName,
       username: u.username,
-      password: '',
       role: u.role,
       branchId: u.branchId ? String(u.branchId) : '',
       branchIds: uBranchIds,
@@ -128,10 +130,6 @@ export default function Users() {
       setSaveError('Full name and username are required')
       return
     }
-    if (!editId && !form.password) {
-      setSaveError('Password is required for new users')
-      return
-    }
     if (isBranchManager && (!form.branchIds || form.branchIds.length === 0)) {
       setSaveError('Please assign at least one branch that you supervise')
       return
@@ -144,16 +142,32 @@ export default function Users() {
         branchIds: form.branchIds,
         branchId: form.branchIds[0] || null,
       }
-      if (!editId) {
-        payload.username = form.username
-        payload.password = form.password
+      if (editId) {
+        await api.put(`/users/${editId}`, payload)
+      } else {
+        payload.username = form.username.trim().toLowerCase()
+        const created = await api.post('/users', payload)
+        setIssued(created)
       }
-      if (editId && form.password) payload.password = form.password
-      if (editId) await api.put(`/users/${editId}`, payload)
-      else await api.post('/users', payload)
       setModal(false)
       load(true)
     })
+  }
+
+  async function resetPassword() {
+    if (!confirm(`Give ${form.fullName} a new temporary password? Their current password stops working.`)) return
+    setResetting(true)
+    setSaveError('')
+    try {
+      const updated = await api.put(`/users/${editId}`, { resetPassword: true })
+      setModal(false)
+      setIssued(updated)
+      load(true)
+    } catch (err) {
+      setSaveError(err.message || 'Could not reset password')
+    } finally {
+      setResetting(false)
+    }
   }
 
   async function deactivate(id) {
@@ -298,6 +312,8 @@ export default function Users() {
         </table>
       </div>
 
+      {issued && <TempPasswordNotice user={issued} onClose={() => setIssued(null)} />}
+
       {modal && (
         <Modal
           title={editId ? 'Edit User' : 'Add User'}
@@ -330,6 +346,9 @@ export default function Users() {
                 disabled={!!editId}
                 onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
                 placeholder="login username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 style={editId ? { opacity: 0.55 } : {}}
               />
             </div>
@@ -337,13 +356,18 @@ export default function Users() {
 
           <div className="form-row">
             <div className="form-group">
-              <label>Password {editId ? '(leave blank to keep)' : '*'}</label>
-              <input
-                type="password"
-                value={form.password}
-                onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
-                placeholder={editId ? '••••••••' : 'New password'}
-              />
+              <label>Password</label>
+              {editId ? (
+                <button type="button" className="btn btn-outline" onClick={resetPassword} disabled={resetting}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <KeyRound size={14} strokeWidth={2} /> {resetting ? 'Resetting…' : 'Reset password'}
+                </button>
+              ) : (
+                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  An 8-character login code is created when you save. The user sets their own password
+                  the first time they sign in.
+                </p>
+              )}
             </div>
             <div className="form-group">
               <label>Role</label>
