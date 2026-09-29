@@ -12,6 +12,7 @@ import StockAlertsSection from './StockAlertsSection'
 import BranchesReportSection from './BranchesReportSection'
 import ShippingReportSection from './ShippingReportSection'
 import Modal from '../Modal'
+import RefreshButton from '../RefreshButton'
 import { fmtDate } from '../../utils/dateFormat'
 import DateRangeFilter from '../DateRangeFilter'
 import { FileDown, FileText } from 'lucide-react'
@@ -84,8 +85,9 @@ export default function Reports({ subSection = 'sales-report' }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { loadWithDates(startDate, endDate) }, [subSection, effectiveBranchId, reportWarehouseId])
 
-  async function loadWithDates(s = startDate, e = endDate) {
-    setLoading(true); setData(null)
+  /** `silent` keeps the current report on screen while it reloads. */
+  async function loadWithDates(s = startDate, e = endDate, { silent = false } = {}) {
+    if (!silent) { setLoading(true); setData(null) }
     try {
       const params = new URLSearchParams()
       if (s) params.append('startDate', s)
@@ -120,9 +122,9 @@ export default function Reports({ subSection = 'sales-report' }) {
         setData(await api.get(`/reports/shipping${qs}`))
       }
     } catch (err) {
-      setData({ error: err.message })
+      if (!silent) setData({ error: err.message })
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
@@ -189,7 +191,10 @@ export default function Reports({ subSection = 'sales-report' }) {
   return (
     <div>
       <div className="section-header" style={{ marginBottom: 16 }}>
-        <h2>{titles[subSection] || 'Reports'}</h2>
+        <div className="section-title">
+          <h2>{titles[subSection] || 'Reports'}</h2>
+          <RefreshButton onRefresh={() => loadWithDates(startDate, endDate, { silent: true })} />
+        </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           {isAdmin && branchPickerReport && branches.length > 0 && (
             <select
@@ -255,7 +260,7 @@ export default function Reports({ subSection = 'sales-report' }) {
       {loading && <p style={{ color: 'var(--text-muted)' }}>Loading…</p>}
       {data?.error && <p style={{ color: 'var(--danger)' }}>{data.error}</p>}
       {!loading && data && !data.error && (
-        <ReportBody type={subSection} data={data} fmt={fmt} title={titles[subSection]} onRefresh={() => loadWithDates()} />
+        <ReportBody type={subSection} data={data} fmt={fmt} title={titles[subSection]} onRefresh={() => loadWithDates(startDate, endDate, { silent: true })} />
       )}
 
       {exportFormat && (

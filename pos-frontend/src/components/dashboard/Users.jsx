@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useAuth } from '../../context/AuthContext'
 import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
@@ -151,14 +152,14 @@ export default function Users() {
       if (editId) await api.put(`/users/${editId}`, payload)
       else await api.post('/users', payload)
       setModal(false)
-      load()
+      load(true)
     })
   }
 
   async function deactivate(id) {
     if (!confirm('Deactivate this user?')) return
     await api.delete(`/users/${id}`)
-    load()
+    load(true)
   }
 
   const getBranchName = (branchId) => branches.find((b) => b.id === branchId)?.name || `Branch #${branchId}`
@@ -174,7 +175,7 @@ export default function Users() {
     try {
       await bulkDeleteLoop(api, '/users', selectedIds)
       clear()
-      load()
+      load(true)
     } catch (err) {
       showError(err.message || 'Bulk deactivate failed')
     } finally {
@@ -186,7 +187,7 @@ export default function Users() {
     <div>
       <div className="section-header">
         <div>
-          <h2>User Management</h2>
+          <div className="section-title"><h2>User Management</h2><RefreshButton onRefresh={() => load(true)} /></div>
           <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
             {isBranchManager
               ? 'Manage cashiers and staff for your supervised branches'

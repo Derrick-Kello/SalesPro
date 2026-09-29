@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useBranch } from '../../context/BranchContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { usePermissions } from '../../context/PermissionContext'
@@ -66,7 +67,7 @@ export default function SalesHistory() {
   async function cancelSale(id) {
     if (!confirm('Cancel this sale and restore stock?')) return
     await runCancel(() => api.put(`/sales/${id}/cancel`, {}))
-    setDetailModal(false); load()
+    setDetailModal(false); load(false, true)
   }
 
   async function deleteSale(id) {
@@ -74,7 +75,7 @@ export default function SalesHistory() {
     try {
       await api.delete(`/sales/${id}`)
       setSelectedIds((prev) => prev.filter((i) => i !== id))
-      load()
+      load(false, true)
     } catch (err) { showError(err.message) }
   }
 
@@ -86,7 +87,7 @@ export default function SalesHistory() {
     try {
       await api.post('/sales/bulk-delete', { ids })
       setSelectedIds([])
-      load()
+      load(false, true)
     } catch (err) {
       showError(err.message || 'Bulk delete failed')
     } finally {
@@ -193,7 +194,7 @@ export default function SalesHistory() {
   return (
     <div>
       <div className="section-header">
-        <h2>Sales History</h2>
+        <div className="section-title"><h2>Sales History</h2><RefreshButton onRefresh={() => load(false, true)} /></div>
         <DateRangeFilter
           startDate={startDate}
           endDate={endDate}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useCurrency } from '../../context/CurrencyContext'
 import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
@@ -46,7 +47,7 @@ export default function Customers() {
 
   async function deleteCustomer(id) {
     if (!confirm('Delete this customer? This cannot be undone.')) return
-    try { await api.delete(`/customers/${id}`); load() } catch (err) { showError(err.message) }
+    try { await api.delete(`/customers/${id}`); load(true) } catch (err) { showError(err.message) }
   }
 
   async function viewHistory(id) {
@@ -60,7 +61,7 @@ export default function Customers() {
       const payload = { ...form, phone: form.phone || null, email: form.email || null, address: form.address || null }
       if (editId) await api.put(`/customers/${editId}`, payload)
       else await api.post('/customers', payload)
-      setModal(false); load()
+      setModal(false); load(true)
     })
   }
 
@@ -87,7 +88,7 @@ export default function Customers() {
     try {
       await bulkDeleteLoop(api, '/customers', selectedIds)
       clear()
-      load()
+      load(true)
     } catch (err) {
       showError(err.message || 'Bulk delete failed')
     } finally {
@@ -98,7 +99,7 @@ export default function Customers() {
   return (
     <div>
       <div className="section-header">
-        <h2>Customers</h2>
+        <div className="section-title"><h2>Customers</h2><RefreshButton onRefresh={() => load(true)} /></div>
         <button className="btn btn-primary" onClick={openAdd}><Plus size={15} strokeWidth={2.5} /> Add Customer</button>
       </div>
 

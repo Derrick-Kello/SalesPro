@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useAuth } from '../../context/AuthContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { usePermissions } from '../../context/PermissionContext'
@@ -92,7 +93,7 @@ function SalarySheet() {
       if (editing === 'new') await api.post('/salaries/employees', form)
       else await api.put(`/salaries/employees/${editing.id}`, form)
       setEditing(null)
-      load()
+      load(true)
     }).catch(() => {})
   }
 
@@ -101,7 +102,7 @@ function SalarySheet() {
     try {
       const r = await api.delete(`/salaries/employees/${w.id}`)
       showSuccess(r.message)
-      load()
+      load(true)
     } catch (err) { showError(err.message) }
   }
 
@@ -124,7 +125,7 @@ function SalarySheet() {
       const r = await api.post('/salaries/employees/import', { workers: workersToAdd })
       showSuccess(`${r.imported} worker(s) added to the salary sheet`)
       setImportOpen(false)
-      load()
+      load(true)
     }).catch(() => {})
   }
 
@@ -136,7 +137,7 @@ function SalarySheet() {
   return (
     <div>
       <div className="section-header">
-        <h2>Salary sheet</h2>
+        <div className="section-title"><h2>Salary sheet</h2><RefreshButton onRefresh={() => load(true)} /></div>
         {canManage && (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button className="btn btn-outline" onClick={openImport}><UserPlus size={15} /> Import staff</button>
@@ -290,7 +291,7 @@ function Payouts() {
     try {
       const r = await api.post('/salaries/payouts/generate', { period })
       showSuccess(r.created ? `${r.created} payout(s) created for ${period}` : 'Payouts for this month already exist')
-      load()
+      load(period, true)
     } catch (err) { showError(err.message) }
   }
 
@@ -314,13 +315,13 @@ function Payouts() {
       })
       showSuccess(`${paying.employee.fullName} marked as paid`)
       setPaying(null)
-      load()
+      load(period, true)
     }).catch(() => {})
   }
 
   async function revert(row) {
     if (!confirm(`Undo the payment for ${row.employee.fullName}? The salary expense it posted is removed too.`)) return
-    try { await api.post(`/salaries/payouts/${row.id}/revert`); load() } catch (err) { showError(err.message) }
+    try { await api.post(`/salaries/payouts/${row.id}/revert`); load(period, true) } catch (err) { showError(err.message) }
   }
 
   const rows = data?.rows || []
@@ -330,7 +331,7 @@ function Payouts() {
   return (
     <div>
       <div className="section-header">
-        <h2>Salary payouts</h2>
+        <div className="section-title"><h2>Salary payouts</h2><RefreshButton onRefresh={() => load(period, true)} /></div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <button className="btn btn-outline btn-sm" onClick={() => setPeriod((p) => shiftMonth(p, -1))} aria-label="Previous month"><ChevronLeft size={15} /></button>
           <input className="cell-input" type="month" value={period} onChange={(e) => e.target.value && setPeriod(e.target.value)} style={{ width: 170 }} />

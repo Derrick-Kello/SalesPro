@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useAuth } from '../../context/AuthContext'
 import { useBranch } from '../../context/BranchContext'
 import { usePermissions } from '../../context/PermissionContext'
@@ -45,21 +46,21 @@ export default function Inventory() {
     if (!addQty || addQty <= 0) { showError('Enter a valid quantity'); return }
     const params = selectedBranchId ? `?branchId=${selectedBranchId}` : ''
     await runSave(() => api.put(`/inventory/${selected.productId}/restock${params}`, { addQuantity: parseInt(addQty), supplier }))
-    setModal(false); load()
+    setModal(false); load(true)
   }
 
   async function handleSet() {
     if (setQty === '') { showError('Enter a quantity'); return }
     const params = selectedBranchId ? `?branchId=${selectedBranchId}` : ''
     await runSave(() => api.put(`/inventory/${selected.productId}/adjust${params}`, { quantity: parseInt(setQty), supplier }))
-    setModal(false); load()
+    setModal(false); load(true)
   }
 
   const colCount = (showBranchCol ? 8 : 7) - (canEdit ? 0 : 1)
 
   return (
     <div>
-      <div className="section-header"><h2>Inventory</h2></div>
+      <div className="section-header"><div className="section-title"><h2>Inventory</h2><RefreshButton onRefresh={() => load(true)} /></div></div>
 
       <div className="table-container">
         <table className="data-table">

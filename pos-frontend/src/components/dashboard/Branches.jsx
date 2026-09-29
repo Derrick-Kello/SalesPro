@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
@@ -40,13 +41,13 @@ export default function Branches() {
     await runSave(async () => {
       if (editId) await api.put(`/branches/${editId}`, form)
       else await api.post('/branches', form)
-      setModal(false); load()
+      setModal(false); load(true)
     })
   }
 
   async function deactivate(id) {
     if (!confirm('Deactivate this branch?')) return
-    await api.delete(`/branches/${id}`); load()
+    await api.delete(`/branches/${id}`); load(true)
   }
 
   const activeBranches = branches.filter((b) => b.isActive)
@@ -60,7 +61,7 @@ export default function Branches() {
     try {
       await bulkDeleteLoop(api, '/branches', selectedIds)
       clear()
-      load()
+      load(true)
     } catch (err) {
       showError(err.message || 'Bulk deactivate failed')
     } finally {
@@ -71,7 +72,7 @@ export default function Branches() {
   return (
     <div>
       <div className="section-header">
-        <h2>Branches</h2>
+        <div className="section-title"><h2>Branches</h2><RefreshButton onRefresh={() => load(true)} /></div>
         <button className="btn btn-primary" onClick={openAdd}><Plus size={15} strokeWidth={2.5} /> Add Branch</button>
       </div>
 

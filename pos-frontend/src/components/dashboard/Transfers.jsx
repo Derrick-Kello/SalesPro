@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
@@ -263,13 +264,13 @@ export default function Transfers() {
 
       closeModal()
       setForm(EMPTY)
-      load()
+      load(true)
     })
   }
 
   async function deleteTransfer(id) {
     if (!confirm('Delete this transfer record? Inventory changes will be reversed.')) return
-    try { await api.delete(`/transfers/${id}`); load() } catch (err) { showError(err.message) }
+    try { await api.delete(`/transfers/${id}`); load(true) } catch (err) { showError(err.message) }
   }
 
   function locationLabel(t) {
@@ -294,7 +295,7 @@ export default function Transfers() {
     try {
       await bulkDeleteLoop(api, '/transfers', selectedIds)
       clear()
-      load()
+      load(true)
     } catch (err) {
       showError(err.message || 'Bulk delete failed')
     } finally {
@@ -305,7 +306,7 @@ export default function Transfers() {
   return (
     <div>
       <div className="section-header">
-        <h2>Stock Transfers</h2>
+        <div className="section-title"><h2>Stock Transfers</h2><RefreshButton onRefresh={() => load(true)} /></div>
         <button className="btn btn-primary" onClick={openModal}>
           <Plus size={15} strokeWidth={2.5} /> New Transfer
         </button>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useAuth } from '../../context/AuthContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { usePermissions } from '../../context/PermissionContext'
@@ -173,7 +174,7 @@ export default function Overhead() {
   return (
     <div>
       <div className="section-header">
-        <h2>Overhead</h2>
+        <div className="section-title"><h2>Overhead</h2><RefreshButton onRefresh={() => load(month, true)} /></div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button className="btn btn-outline btn-sm" onClick={() => setMonth((m) => shiftMonth(m, -1))} aria-label="Previous month"><ChevronLeft size={15} /></button>
           <input className="cell-input" type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} style={{ width: 170 }} />

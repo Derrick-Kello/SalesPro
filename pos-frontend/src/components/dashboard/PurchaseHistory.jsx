@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useCurrency } from '../../context/CurrencyContext'
 import { useAlert } from '../../context/AlertContext'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
@@ -291,7 +292,7 @@ export default function PurchaseHistory() {
   return (
     <div>
       <div className="section-header">
-        <h2>Purchase history</h2>
+        <div className="section-title"><h2>Purchase history</h2><RefreshButton onRefresh={() => load(true)} /></div>
         <button type="button" className="btn btn-outline" onClick={applyFilter}>Filter</button>
       </div>
 

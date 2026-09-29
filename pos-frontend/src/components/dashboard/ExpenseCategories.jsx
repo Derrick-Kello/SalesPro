@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
@@ -35,13 +36,13 @@ export default function ExpenseCategories() {
     await runSave(async () => {
       if (editId) await api.put(`/expenses/categories/${editId}`, { name: name.trim() })
       else await api.post('/expenses/categories', { name: name.trim() })
-      setModal(false); setName(''); setEditId(null); load()
+      setModal(false); setName(''); setEditId(null); load(true)
     })
   }
 
   async function remove(id) {
     if (!confirm('Delete this category? Expenses using it will be affected.')) return
-    try { await api.delete(`/expenses/categories/${id}`); load() } catch (err) { showError(err.message) }
+    try { await api.delete(`/expenses/categories/${id}`); load(true) } catch (err) { showError(err.message) }
   }
 
   const { selectedIds, bulkDeleting, setBulkDeleting, toggle, toggleAll, allSelected, clear } =
@@ -57,7 +58,7 @@ export default function ExpenseCategories() {
         await api.delete(`/expenses/categories/${id}`)
       }
       clear()
-      load()
+      load(true)
     } catch (err) {
       showError(err.message || 'Bulk delete failed')
     } finally {
@@ -68,7 +69,7 @@ export default function ExpenseCategories() {
   return (
     <div>
       <div className="section-header">
-        <h2>Expense Categories</h2>
+        <div className="section-title"><h2>Expense Categories</h2><RefreshButton onRefresh={() => load(true)} /></div>
         <button className="btn btn-primary" onClick={() => { setName(''); setEditId(null); setSaveError(''); setModal(true) }}><Plus size={15} strokeWidth={2.5} /> Add Category</button>
       </div>
 

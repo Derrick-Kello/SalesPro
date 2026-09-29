@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useCurrency } from '../../context/CurrencyContext'
 import { usePermissions } from '../../context/PermissionContext'
 import { useAlert } from '../../context/AlertContext'
@@ -403,14 +404,14 @@ export default function Products({ mode = 'parents' }) {
         })
       }
       setModal(false)
-      load()
+      load(true)
     })
   }
 
   async function remove(id) {
     if (!confirm('Remove this product?')) return
     await api.delete(`/products/${id}`)
-    load()
+    load(true)
   }
 
   // ── Export PDF ──
@@ -615,7 +616,7 @@ export default function Products({ mode = 'parents' }) {
             }
           } catch { skipped++ }
         }
-        await load()
+        await load(true)
         showInfo(
           `Import complete: ${imported} added, ${skipped} skipped.` +
             (skipNotes.length ? ` — ${skipNotes.join(' | ')}` : '')
@@ -658,7 +659,7 @@ export default function Products({ mode = 'parents' }) {
     try {
       await bulkDeleteLoop(api, '/products', selectedIds)
       clear()
-      load()
+      load(true)
     } catch (err) {
       showError(err.message || 'Bulk delete failed')
     } finally {
@@ -698,7 +699,7 @@ export default function Products({ mode = 'parents' }) {
       </div>
 
       <div className="section-header">
-        <h2>{isParentsTab ? 'Parent Products' : 'All Products'}</h2>
+        <div className="section-title"><h2>{isParentsTab ? 'Parent Products' : 'All Products'}</h2><RefreshButton onRefresh={() => load(true)} /></div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {/* Export buttons */}
           <button className="btn btn-outline" onClick={exportPDF} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>

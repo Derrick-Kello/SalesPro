@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useAuth } from '../../context/AuthContext'
 import { useBranch } from '../../context/BranchContext'
 import { useCurrency } from '../../context/CurrencyContext'
@@ -120,7 +121,7 @@ export default function Shipping({ view = 'history' }) {
         else await api.post('/shipping/expenses', { ...form, ...(selectedBranchId ? { branchId: selectedBranchId } : {}) })
       }
       setEditing(null)
-      load()
+      load(startDate, endDate, true)
     }).catch(() => {})
   }
 
@@ -129,12 +130,12 @@ export default function Shipping({ view = 'history' }) {
       ? 'Remove the delivery details from this sale? The sale and its shipping charge stay.'
       : 'Delete this shipment?'
     if (!confirm(msg)) return
-    try { await api.delete(`/shipping/records/${row.recordId}`); load() } catch (err) { showError(err.message) }
+    try { await api.delete(`/shipping/records/${row.recordId}`); load(startDate, endDate, true) } catch (err) { showError(err.message) }
   }
 
   async function removeExpense(row) {
     if (!confirm('Delete this shipping expense?')) return
-    try { await api.delete(`/shipping/expenses/${row.id}`); load() } catch (err) { showError(err.message) }
+    try { await api.delete(`/shipping/expenses/${row.id}`); load(startDate, endDate, true) } catch (err) { showError(err.message) }
   }
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
@@ -145,7 +146,7 @@ export default function Shipping({ view = 'history' }) {
   return (
     <div>
       <div className="section-header">
-        <h2>{view === 'history' ? 'Shipping history' : 'Shipping expenses'}</h2>
+        <div className="section-title"><h2>{view === 'history' ? 'Shipping history' : 'Shipping expenses'}</h2><RefreshButton onRefresh={() => load(startDate, endDate, true)} /></div>
         {canManage && (
           <button className="btn btn-primary" onClick={() => (view === 'history' ? openShipment(null) : openExpense(null))}>
             <Plus size={15} strokeWidth={2.5} /> {view === 'history' ? 'Record shipment' : 'Add shipping expense'}

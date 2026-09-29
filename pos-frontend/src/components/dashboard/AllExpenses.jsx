@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useAuth } from '../../context/AuthContext'
 import { useBranch } from '../../context/BranchContext'
 import { useCurrency } from '../../context/CurrencyContext'
@@ -67,13 +68,13 @@ export default function AllExpenses() {
     await runSave(async () => {
       if (editId) await api.put(`/expenses/${editId}`, form)
       else await api.post('/expenses', form)
-      setModal(false); load()
+      setModal(false); load(false, true)
     })
   }
 
   async function remove(id) {
     if (!confirm('Delete this expense?')) return
-    await api.delete(`/expenses/${id}`); load()
+    await api.delete(`/expenses/${id}`); load(false, true)
   }
 
   const total = expenses.reduce((s, e) => s + e.amount, 0)
@@ -88,7 +89,7 @@ export default function AllExpenses() {
     try {
       await bulkDeleteLoop(api, '/expenses', selectedIds)
       clear()
-      load()
+      load(false, true)
     } catch (err) {
       showError(err.message || 'Bulk delete failed')
     } finally {
@@ -99,7 +100,7 @@ export default function AllExpenses() {
   return (
     <div>
       <div className="section-header">
-        <h2>All Expenses</h2>
+        <div className="section-title"><h2>All Expenses</h2><RefreshButton onRefresh={() => load(false, true)} /></div>
         <button className="btn btn-primary" onClick={openAdd}><Plus size={15} strokeWidth={2.5} /> Add Expense</button>
       </div>
 

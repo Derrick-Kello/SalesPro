@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useAuth } from '../../context/AuthContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { useAsync } from '../../hooks/useAsync'
@@ -124,8 +125,8 @@ export default function PurchaseReceive() {
   const previewLine =
     selected && previewQty > 0 ? previewQty * (selected.costPrice || 0) : 0
 
-  async function load() {
-    setLoading(true)
+  async function load(silent) {
+    if (!silent) setLoading(true)
     try {
       const [wh, pr, sp, br] = await Promise.all([
         api.get('/warehouses'),
@@ -144,14 +145,14 @@ export default function PurchaseReceive() {
       setSuppliers([])
       setBranches([])
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
   useEffect(() => {
     load()
   }, [])
-  useTabRefresh('purchase-receive', () => load())
+  useTabRefresh('purchase-receive', () => load(true))
 
   useEffect(() => {
     if (!productDropdownOpen) return
@@ -265,7 +266,7 @@ export default function PurchaseReceive() {
       setNote('')
       setPaymentStatus('unpaid')
       setNewVariantRows([])
-      await load()
+      await load(true)
     })
   }
 
@@ -354,7 +355,7 @@ export default function PurchaseReceive() {
 
       setBulkMsg(res)
       setPendingBulkLines([])
-      load()
+      load(true)
     })
   }
 
@@ -388,7 +389,7 @@ export default function PurchaseReceive() {
   return (
     <div>
       <div className="section-header">
-        <h2>Purchase — Receive stock</h2>
+        <div className="section-title"><h2>Purchase — Receive stock</h2><RefreshButton onRefresh={() => load(true)} /></div>
       </div>
 
       <p style={{ color: 'var(--text-muted)', fontSize: 14, maxWidth: 720, lineHeight: 1.5, marginBottom: 20 }}>

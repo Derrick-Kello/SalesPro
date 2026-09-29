@@ -1381,6 +1381,23 @@ body {
   letter-spacing: -0.3px;
 }
 
+/* Mute switch for the add-to-cart ping; sits right after the title. */
+.cart-sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-left: 6px;
+  margin-right: auto;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.cart-sound-toggle:hover { background: var(--surface2); color: var(--text); }
+
 /* Only the phone bottom sheet has something to close. */
 .cart-sheet-close {
   display: none;
@@ -2611,3 +2628,34 @@ input, textarea, [contenteditable], .data-table, .receipt-print {
 }
 .cell-input:focus { outline: none; border-color: var(--primary); }
 .cell-input:disabled { background: var(--surface2); color: var(--text-muted); }
+
+/* ── Page title + refresh ── */
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1.5px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--t), border-color var(--t), background var(--t);
+}
+.refresh-btn:hover:not(:disabled) { color: var(--primary); border-color: var(--primary); background: var(--primary-light); }
+.refresh-btn:disabled { cursor: default; color: var(--primary); }
+@media (max-width: 480px) {
+  /* Icon only on small phones; the aria-label still names it. */
+  .refresh-btn-label { display: none; }
+  .refresh-btn { padding: 7px; }
+}

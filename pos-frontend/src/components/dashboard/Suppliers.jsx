@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
@@ -42,14 +43,14 @@ export default function Suppliers() {
       const payload = { ...form, phone: form.phone || null, email: form.email || null, address: form.address || null, company: form.company || null }
       if (editId) await api.put(`/suppliers/${editId}`, payload)
       else await api.post('/suppliers', payload)
-      setModal(false); load()
+      setModal(false); load(true)
     })
   }
 
   async function remove(id) {
     if (!confirm('Remove this supplier?')) return
     await api.delete(`/suppliers/${id}`)
-    load()
+    load(true)
   }
 
   const filtered = suppliers.filter(s =>
@@ -68,7 +69,7 @@ export default function Suppliers() {
     try {
       await bulkDeleteLoop(api, '/suppliers', selectedIds)
       clear()
-      load()
+      load(true)
     } catch (err) {
       showError(err.message || 'Bulk delete failed')
     } finally {
@@ -79,7 +80,7 @@ export default function Suppliers() {
   return (
     <div>
       <div className="section-header">
-        <h2>Suppliers</h2>
+        <div className="section-title"><h2>Suppliers</h2><RefreshButton onRefresh={() => load(true)} /></div>
         <button className="btn btn-primary" onClick={openAdd}><Plus size={15} strokeWidth={2.5} /> Add Supplier</button>
       </div>
 

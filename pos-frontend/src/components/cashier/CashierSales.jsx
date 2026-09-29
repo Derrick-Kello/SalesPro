@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useCurrency } from '../../context/CurrencyContext'
 import { usePermissions } from '../../context/PermissionContext'
 import { useAlert } from '../../context/AlertContext'
@@ -24,8 +25,8 @@ export default function CashierSales() {
   const [receiptSale, setReceiptSale] = useState(null)
   const [receiptOpen, setReceiptOpen] = useState(false)
 
-  async function load(currentView) {
-    setLoading(true)
+  async function load(currentView, silent) {
+    if (!silent) setLoading(true)
     try {
       const params = new URLSearchParams()
       if (currentView === 'mine') params.append('mine', 'true')
@@ -37,7 +38,7 @@ export default function CashierSales() {
     } catch (err) {
       console.error(err.message)
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
@@ -85,7 +86,7 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
     try {
       await api.delete(`/sales/${id}`)
       setSelectedIds((prev) => prev.filter((x) => x !== id))
-      load(view)
+      load(view, true)
     } catch (err) { showError(err.message) }
   }
 
@@ -97,7 +98,7 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
     try {
       await api.post('/sales/bulk-delete', { ids })
       setSelectedIds([])
-      load(view)
+      load(view, true)
     } catch (err) {
       showError(err.message || 'Bulk delete failed')
     } finally {
@@ -131,7 +132,7 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
   return (
     <div style={{ padding: '20px 24px' }}>
       <div className="section-header" style={{ marginBottom: 16 }}>
-        <h2>Sales History</h2>
+        <div className="section-title"><h2>Sales History</h2><RefreshButton onRefresh={() => load(view, true)} /></div>
         <div className="date-filters">
           <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} />
           <input type="date" value={endDate}   onChange={e => setEndDate(e.target.value)} />

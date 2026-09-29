@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
@@ -99,19 +100,19 @@ export default function Warehouses() {
       const payload = { name: form.name, location: form.location || null, branchId: form.branchId || null }
       if (editId) await api.put(`/warehouses/${editId}`, payload)
       else await api.post('/warehouses', payload)
-      setModal(false); load()
+      setModal(false); load(true)
     })
   }
 
   async function deactivate(id) {
     if (!confirm('Deactivate this warehouse?')) return
-    await api.put(`/warehouses/${id}`, { isActive: false }); load()
+    await api.put(`/warehouses/${id}`, { isActive: false }); load(true)
   }
 
   return (
     <div>
       <div className="section-header">
-        <h2>Warehouses</h2>
+        <div className="section-title"><h2>Warehouses</h2><RefreshButton onRefresh={() => load(true)} /></div>
         <button className="btn btn-primary" onClick={openAdd}><Plus size={15} strokeWidth={2.5} /> Add Warehouse</button>
       </div>
 

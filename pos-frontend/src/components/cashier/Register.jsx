@@ -6,7 +6,7 @@ import { useCurrency } from '../../context/CurrencyContext'
 import { useAlert } from '../../context/AlertContext'
 import Modal from '../Modal'
 import BarcodeDisplay from '../BarcodeDisplay'
-import { Search, ShoppingCart, UserPlus, Trash2, Banknote, CreditCard, Smartphone, Printer, X, Barcode, AlertTriangle, Wallet, ChevronDown } from 'lucide-react'
+import { Search, ShoppingCart, UserPlus, Trash2, Banknote, CreditCard, Smartphone, Printer, X, Barcode, AlertTriangle, Wallet, ChevronDown, Volume2, VolumeX } from 'lucide-react'
 import QRCode from 'react-qr-code'
 import { productDisplayName } from '../../utils/productDisplay'
 import { fmtDateTime } from '../../utils/dateFormat'
@@ -15,6 +15,7 @@ import { getRef, putRef } from '../../offline/db'
 import { queueSaleOffline } from '../../offline/saleQueue'
 import { bumpQueueVersion } from '../../offline/queueEvents'
 import useOnlineStatus from '../../hooks/useOnlineStatus'
+import { playAddPing, isSoundMuted, setSoundMuted } from '../../utils/sound'
 import { WifiOff } from 'lucide-react'
 
 const STORE_NAME = 'SalesPro'
@@ -83,6 +84,10 @@ export default function Register() {
   const [products, setProducts]       = useState([])
   const [customers, setCustomers]     = useState([])
   const [cart, setCart]               = useState([])
+  /** Latest cart for checks made outside a state updater (e.g. whether to ping). */
+  const cartRef = useRef(cart)
+  cartRef.current = cart
+  const [muted, setMuted] = useState(isSoundMuted)
   const [category, setCategory]       = useState('all')
   const [search, setSearch]           = useState('')
   const [customerId, setCustomerId]   = useState('')
@@ -361,6 +366,11 @@ export default function Register() {
     const tagIdNum =
       resolved === '' || resolved == null ? null : parseInt(resolved, 10)
     const avail = lineAvailableQty(product, stock, tagIdNum)
+
+    // Ping only when the item will actually go in; the updater below still
+    // enforces stock and shows the error when it won't.
+    const inCartNow = cartRef.current.find((i) => lineMatches(i, product.id, tagIdNum))?.quantity || 0
+    if (inCartNow < avail) playAddPing()
 
     setCart((prev) => {
       const existing = prev.find((i) => lineMatches(i, product.id, tagIdNum))
@@ -927,6 +937,15 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
         <div className="cart-header">
           <div className="cart-header-title">
             <h3>Current Sale{cartUnits > 0 ? ` · ${cartUnits}` : ''}</h3>
+            <button
+              type="button"
+              className="cart-sound-toggle"
+              onClick={() => { const next = !muted; setMuted(next); setSoundMuted(next); if (!next) playAddPing() }}
+              aria-label={muted ? 'Turn add-to-cart sound on' : 'Turn add-to-cart sound off'}
+              title={muted ? 'Sound off' : 'Sound on'}
+            >
+              {muted ? <VolumeX size={16} strokeWidth={2} /> : <Volume2 size={16} strokeWidth={2} />}
+            </button>
             <button
               type="button"
               className="cart-sheet-close"

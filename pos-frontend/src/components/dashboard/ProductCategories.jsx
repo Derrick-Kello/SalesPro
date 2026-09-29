@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
 import { TableNumberCell } from '../table/TableColumns'
 
@@ -7,7 +8,7 @@ export default function ProductCategories() {
   const [categories, setCategories] = useState([])
 
   function load() {
-    api.get('/products').then(products => {
+    return api.get('/products').then(products => {
       const map = {}
       products.forEach(p => {
         if (!map[p.category]) map[p.category] = { name: p.category, count: 0, totalStock: 0 }
@@ -23,7 +24,7 @@ export default function ProductCategories() {
 
   return (
     <div>
-      <div className="section-header"><h2>Product Categories</h2></div>
+      <div className="section-header"><div className="section-title"><h2>Product Categories</h2><RefreshButton onRefresh={() => load()} /></div></div>
       <div className="table-container">
         <table className="data-table">
           <thead><tr><th style={{ width: 44, textAlign: 'center' }}>#</th><th>Category</th><th>Products</th><th>Total Stock</th></tr></thead>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import RefreshButton from '../RefreshButton'
 import { usePermissions } from '../../context/PermissionContext'
 import Modal from '../Modal'
 import { SaveBtn } from '../LoadingRow'
@@ -158,8 +159,8 @@ export default function Settings() {
 
   useEffect(() => { load() }, [])
 
-  async function load() {
-    setLoading(true)
+  async function load(silent) {
+    if (!silent) setLoading(true)
     try {
       const data = await api.get('/settings/permissions')
       setGroups(data.groups)
@@ -171,7 +172,7 @@ export default function Settings() {
       setCustomRoles(data.customRoles || {})
     } catch (err) {
       console.error('Failed to load settings', err)
-    } finally { setLoading(false) }
+    } finally { if (!silent) setLoading(false) }
   }
 
   // ── User actions ──────────────────────────────────────────────────────────
@@ -180,7 +181,7 @@ export default function Settings() {
     if (!confirm(`${u.isActive ? 'Disable' : 'Enable'} account for ${u.fullName}?`)) return
     try {
       await api.put(`/users/${u.id}`, { isActive: !u.isActive })
-      load()
+      load(true)
     } catch (err) { showError(err.message) }
   }
 
@@ -205,7 +206,7 @@ export default function Settings() {
       }
       if (editForm.password) payload.password = editForm.password
       await api.put(`/users/${editUserId}`, payload)
-      setEditModal(false); load()
+      setEditModal(false); load(true)
     })
   }
 
@@ -235,7 +236,7 @@ export default function Settings() {
       await api.put(`/settings/permissions/user/${permUser.id}`, { permissions: permDraft })
       setPermModal(false)
       reloadPerms()
-      load()
+      load(true)
     } catch (err) { showError(err.message) }
     finally { setPermSaving(false) }
   }
@@ -248,7 +249,7 @@ export default function Settings() {
       await api.delete(`/settings/permissions/user/${permUser.id}`)
       setPermModal(false)
       reloadPerms()
-      load()
+      load(true)
     } catch (err) { showError(err.message) }
     finally { setPermSaving(false) }
   }
@@ -319,7 +320,7 @@ export default function Settings() {
       }
       setCrModal(false)
       reloadPerms()
-      load()
+      load(true)
     })
   }
 
@@ -328,7 +329,7 @@ export default function Settings() {
     try {
       await api.delete(`/settings/roles/${key}`)
       reloadPerms()
-      load()
+      load(true)
     } catch (err) { showError(err.message) }
   }
 
@@ -370,9 +371,12 @@ export default function Settings() {
   return (
     <div>
       <div className="section-header">
-        <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Shield size={20} strokeWidth={2} /> Settings
-        </h2>
+        <div className="section-title">
+          <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Shield size={20} strokeWidth={2} /> Settings
+          </h2>
+          <RefreshButton onRefresh={() => load(true)} />
+        </div>
       </div>
 
       {/* Tabs */}
