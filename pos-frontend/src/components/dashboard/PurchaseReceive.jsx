@@ -236,6 +236,7 @@ export default function PurchaseReceive() {
             category: selected?.category || 'General',
             price: selected?.price ?? 0,
             costPrice: selected?.costPrice ?? 0,
+            costPriceExpenses: selected?.costPriceExpenses ?? 0,
             barcode: null,
             description: selected?.description || '',
             quantity: 0,
