@@ -24,12 +24,9 @@ async function warehouseForUserOr404(req, res, idParam) {
     res.status(403).json({ error: "Warehouse is inactive" });
     return null;
   }
-  if (req.user.role === "ADMIN") return wh;
-  if (req.user.role === "MANAGER" || req.user.role === "BRANCH_MANAGER") {
-    if (canAccessWarehouse(req.user, wh)) return wh;
-    return void res.status(403).json({ error: "Not allowed for this warehouse" });
-  }
-  res.status(403).json({ error: "Insufficient permissions" });
+  // Route-level authorize/checkPermission decide who may act; this only checks scope.
+  if (canAccessWarehouse(req.user, wh)) return wh;
+  res.status(403).json({ error: "Not allowed for this warehouse" });
   return null;
 }
 

@@ -60,26 +60,16 @@ async function warehouseDestination(req, res, id) {
     res.status(403).json({ error: "Warehouse is inactive" });
     return null;
   }
-  if (req.user.role === "ADMIN") {
-    return { warehouseId: wh.id, branchId: null, name: wh.name };
-  }
-  if (req.user.role === "MANAGER" || req.user.role === "BRANCH_MANAGER") {
-    if (canAccessWarehouse(req.user, wh)) {
-      return { warehouseId: wh.id, branchId: null, name: wh.name };
-    }
+  // Who may act at all is decided by checkPermission on the route. Here we only
+  // check scope, so custom roles with purchase permissions work too.
+  if (!canAccessWarehouse(req.user, wh)) {
     res.status(403).json({ error: "Not allowed for this warehouse" });
     return null;
   }
-  res.status(403).json({ error: "Insufficient permissions" });
-  return null;
+  return { warehouseId: wh.id, branchId: null, name: wh.name };
 }
 
 async function branchDestination(req, res, id) {
-  const role = req.user.role;
-  if (role !== "ADMIN" && role !== "MANAGER" && role !== "BRANCH_MANAGER") {
-    res.status(403).json({ error: "Insufficient permissions" });
-    return null;
-  }
   if (!isBranchAccessible(req.user, id)) {
     res.status(403).json({ error: "You are not assigned to this branch" });
     return null;
