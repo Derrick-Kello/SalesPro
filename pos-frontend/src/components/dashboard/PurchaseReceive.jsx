@@ -252,12 +252,19 @@ export default function PurchaseReceive() {
         ...dest,
         lines,
       })
-      const qtyAdded = lines.reduce((s, l) => s + l.quantity, 0)
+      // The API answers 200 even when lines fail, so a save with nothing recorded is an error
+      const reasons = (res.errors || []).map((e) => e.error).filter(Boolean)
+      if (!res.createdCount) {
+        throw new Error(`Nothing was recorded: ${reasons[0] || 'every line failed'}`)
+      }
+      const createdLines = new Set((res.success || []).map((r) => r.line))
+      const qtyAdded = lines.reduce((s, l, i) => s + (createdLines.has(i + 1) ? l.quantity : 0), 0)
       setLastSuccess({
         bulk: true,
         qtyAdded,
         createdCount: res.createdCount,
         failedCount: res.failedCount,
+        failedReason: reasons[0],
       })
       setQuantity('')
       setNote('')
@@ -668,7 +675,10 @@ export default function PurchaseReceive() {
                       Recorded <strong>{lastSuccess.createdCount ?? 0}</strong> variant line(s), total{' '}
                       <strong>{lastSuccess.qtyAdded ?? 0}</strong> units to {destinationWord} stock.
                       {(lastSuccess.failedCount ?? 0) > 0 ? (
-                        <> Skipped <strong>{lastSuccess.failedCount}</strong> line(s).</>
+                        <>
+                          {' '}Skipped <strong>{lastSuccess.failedCount}</strong> line(s)
+                          {lastSuccess.failedReason ? `: ${lastSuccess.failedReason}` : ''}.
+                        </>
                       ) : null}
                     </>
                   )}
