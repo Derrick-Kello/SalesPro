@@ -206,16 +206,32 @@ export default function PurchaseReceive() {
           throw new Error('Enter at least one valid sub-variant row with a positive quantity')
         }
 
-        // Create concrete products for each purchase-time sub-variant:
-        // e.g. 31-Loafer(Black), 35-Loafer(Blue)
+        // A single parent (e.g. Kaftan Long) gets real variants linked to it: Kaftan Long (XL).
+        // A variant (e.g. Loafer (Black)) gets a sub-variant product: 31-Loafer (Black).
+        // Reuse the product when that size already exists instead of creating a copy.
+        const isSingleParent = selected?.parentId == null
+        const baseName = selected?.name || `Product ${pid}`
         const createdNames = new Set()
         for (const row of rows) {
-          const variantName = `${row.label}-${selected?.name || `Product ${pid}`}`
+          const variantName = isSingleParent ? `${baseName} (${row.label})` : `${row.label}-${baseName}`
           const key = variantName.toLowerCase()
           if (createdNames.has(key)) continue
           createdNames.add(key)
 
+          const existing = products.find((p) => (p.name || '').trim().toLowerCase() === key)
+          if (existing) {
+            lines.push({
+              productId: existing.id,
+              quantity: row.qty,
+              supplier: sup,
+              isPaid: paymentStatus === 'paid',
+              note: note.trim() ? note.trim() : undefined,
+            })
+            continue
+          }
+
           const created = await api.post('/products', {
+            ...(isSingleParent ? { parentId: pid, variant: row.label } : {}),
             name: variantName,
             category: selected?.category || 'General',
             price: selected?.price ?? 0,
@@ -525,7 +541,9 @@ export default function PurchaseReceive() {
                 <label>
                   Add sub-variants for this purchase{' '}
                   <span style={{ fontWeight: 400, fontSize: 12, color: 'var(--text-muted)' }}>
-                    (creates new products like 31-{selected?.name || 'Product'})
+                    {selected?.parentId == null
+                      ? `(adds variants like ${selected?.name || 'Product'} (31))`
+                      : `(creates new products like 31-${selected?.name || 'Product'})`}
                   </span>
                 </label>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
