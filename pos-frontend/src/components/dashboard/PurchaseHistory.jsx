@@ -72,7 +72,7 @@ export default function PurchaseHistory() {
         api.get('/warehouses').catch(() => []),
         api.get('/suppliers').catch(() => []),
         api.get('/products').catch(() => []),
-        api.get('/branches').catch(() => []),
+        api.get('/branches?assignedOnly=true').catch(() => []),
       ])
       setWarehouses(Array.isArray(wh) ? wh : [])
       setSuppliers(Array.isArray(sp) ? sp : [])

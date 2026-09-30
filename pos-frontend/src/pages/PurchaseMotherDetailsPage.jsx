@@ -62,7 +62,7 @@ export default function PurchaseMotherDetailsPage() {
         api.get('/suppliers').catch(() => []),
         api.get('/warehouses').catch(() => []),
         api.get('/products').catch(() => []),
-        api.get('/branches').catch(() => []),
+        api.get('/branches?assignedOnly=true').catch(() => []),
       ])
       setSuppliers(Array.isArray(sp) ? sp : [])
       setWarehouses(Array.isArray(wh) ? wh : [])

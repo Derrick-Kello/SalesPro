@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
 import { api } from '../../api/client'
 import RefreshButton from '../RefreshButton'
-import { useAuth } from '../../context/AuthContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { useAsync } from '../../hooks/useAsync'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
@@ -44,8 +43,6 @@ function sheetRowsToBulkLines(rows) {
 
 export default function PurchaseReceive() {
   const { fmt } = useCurrency()
-  const { user } = useAuth()
-  const isAdmin = user?.role === 'ADMIN'
   const csvRef = useRef(null)
   const productComboRef = useRef(null)
   const productSearchInputRef = useRef(null)
@@ -132,8 +129,8 @@ export default function PurchaseReceive() {
         api.get('/warehouses'),
         api.get('/products'),
         api.get('/suppliers'),
-        // Receiving straight into a branch is admin-only, so only admins need the list
-        isAdmin ? api.get('/branches').catch(() => []) : Promise.resolve([]),
+        // Admins get every branch; everyone else only the branches they are assigned to
+        api.get('/branches?assignedOnly=true').catch(() => []),
       ])
       setWarehouses(wh.filter((w) => w.isActive !== false))
       setProducts(pr)
@@ -395,14 +392,8 @@ export default function PurchaseReceive() {
       <p style={{ color: 'var(--text-muted)', fontSize: 14, maxWidth: 720, lineHeight: 1.5, marginBottom: 20 }}>
         Record stock entering a warehouse ledger. Each save creates a receipt line and updates that
         destination's quantities — <strong>supplier is required</strong> for every line.{' '}
-        {isAdmin ? (
-          <>
-            Admins can also receive a purchase <strong>straight into a branch</strong>, which adds to
-            branch stock without a transfer.
-          </>
-        ) : (
-          <>Branch stock only changes via <strong>Transfers</strong>.</>
-        )}
+        You can also receive a purchase <strong>straight into a branch</strong> you are assigned
+        to, which adds to branch stock without a transfer.
       </p>
 
       {loading && <p style={{ color: 'var(--text-muted)' }}>Loading…</p>}
@@ -439,7 +430,7 @@ export default function PurchaseReceive() {
                       </option>
                     ))}
                   </optgroup>
-                  {isAdmin && branches.length > 0 && (
+                  {branches.length > 0 && (
                     <optgroup label="Branches (direct)">
                       {branches.map((b) => (
                         <option key={`br-${b.id}`} value={destValue('BRANCH', b.id)}>

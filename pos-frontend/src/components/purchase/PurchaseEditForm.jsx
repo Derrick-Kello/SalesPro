@@ -38,7 +38,7 @@ export default function PurchaseEditForm({
     () => warehouses.filter((w) => w.isActive !== false),
     [warehouses]
   )
-  // Empty for non-admins: the caller only hands over branches when the API allows them.
+  // Callers pass only the branches this user may receive into.
   const branchOptions = useMemo(
     () => branches.filter((b) => b.isActive !== false),
     [branches]

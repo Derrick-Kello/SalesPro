@@ -3,7 +3,7 @@ const prisma = require("../prisma/client");
 const transactionOptions = require("../prisma/transactionOptions");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { logAudit } = require("../utils/auditLogger");
-const { canAccessWarehouse, resolveWarehouseScope } = require("../utils/branchScope");
+const { canAccessWarehouse, isBranchAccessible, resolveWarehouseScope } = require("../utils/branchScope");
 
 const router = express.Router();
 router.use(authenticate, authorize("ADMIN", "MANAGER"));
@@ -29,8 +29,9 @@ function parseId(value) {
 /* ------------------------------------------------------------------ *
  * Destinations
  *
- * A receipt lands in exactly one place: a warehouse (everyone who can
- * reach this router) or a branch (ADMIN only). The DB enforces the
+ * A receipt lands in exactly one place: a warehouse or a branch. Admins
+ * reach every one; managers reach shared warehouses plus the warehouses
+ * and branches they are assigned to. The DB enforces the
  * "exactly one" rule with a check constraint; these helpers enforce who
  * is allowed to touch which destination.
  * ------------------------------------------------------------------ */
@@ -74,8 +75,13 @@ async function warehouseDestination(req, res, id) {
 }
 
 async function branchDestination(req, res, id) {
-  if (req.user.role !== "ADMIN") {
-    res.status(403).json({ error: "Only an admin can record purchases directly to a branch" });
+  const role = req.user.role;
+  if (role !== "ADMIN" && role !== "MANAGER" && role !== "BRANCH_MANAGER") {
+    res.status(403).json({ error: "Insufficient permissions" });
+    return null;
+  }
+  if (!isBranchAccessible(req.user, id)) {
+    res.status(403).json({ error: "You are not assigned to this branch" });
     return null;
   }
   const branch = await prisma.branch.findUnique({ where: { id } });
@@ -304,7 +310,7 @@ function auditReceipt(req, dest, payload) {
 }
 
 /**
- * Receive goods into a warehouse or (admin only) straight into a branch,
+ * Receive goods into a warehouse or straight into an accessible branch,
  * plus an immutable receipt row (Purchase flow).
  */
 router.post(
