@@ -67,6 +67,28 @@ router.post("/", authorize("ADMIN"), checkPermission("warehouses.create"), async
   }
 });
 
+// Stock across every warehouse the caller can see, for the Inventory page's warehouse tab.
+// ?warehouseId= narrows it to one warehouse.
+router.get("/inventory", authorize("ADMIN", "MANAGER", "BRANCH_MANAGER"), checkPermission("warehouses.view"), async (req, res) => {
+  try {
+    const where = { warehouse: { isActive: true, ...resolveWarehouseWhere(req) } };
+    const whId = parseInt(req.query.warehouseId, 10);
+    if (Number.isFinite(whId)) where.warehouseId = whId;
+    const rows = await prisma.warehouseInventory.findMany({
+      where,
+      include: {
+        product: { select: { id: true, name: true, variant: true, category: true, costPrice: true, price: true } },
+        warehouse: { select: { id: true, name: true, branch: { select: { name: true } } } },
+      },
+      orderBy: [{ product: { name: "asc" } }, { product: { variant: "asc" } }],
+    });
+    res.json(rows.map((r) => ({ ...r, isLowStock: r.quantity <= r.lowStockAlert })));
+  } catch (err) {
+    console.error("Warehouse inventory list:", err);
+    res.status(500).json({ error: "Could not load warehouse inventory" });
+  }
+});
+
 // Isolated warehouse stock (not merged with branch retail stock until transferred)
 router.get("/:id/inventory", authorize("ADMIN", "MANAGER"), async (req, res) => {
   try {
