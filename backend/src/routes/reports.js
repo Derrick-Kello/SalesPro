@@ -189,6 +189,75 @@ function cached(key, fn) {
   return fn().then(data => { cache.set(key, data); return data; });
 }
 
+/**
+ * Sums for the stock-value split shared by the branches and warehouse reports.
+ * `alias` is the inventory table (branch_inventory or warehouse_inventory) joined to products as p.
+ */
+function stockValueSql(alias) {
+  return `
+    COALESCE(SUM(${alias}.quantity * COALESCE(p."costPrice", 0)), 0)::double precision AS "costPriceTotal",
+    COALESCE(SUM(${alias}.quantity * COALESCE(p."costPriceExpenses", 0)), 0)::double precision AS "overheadTotal",
+    COALESCE(SUM(${alias}.quantity * COALESCE(p.price, 0)), 0)::double precision AS "retailTotal"`;
+}
+
+/**
+ * Stock on hand split into purchase cost, overhead and the income it should bring in.
+ * totalStockValue is cost price plus overhead; estimated profit is income less that.
+ */
+function stockValueFigures(row = {}) {
+  const costPrice = Number(row.costPriceTotal ?? 0);
+  const overhead = Number(row.overheadTotal ?? 0);
+  const income = Number(row.retailTotal ?? 0);
+  const stockValue = costPrice + overhead;
+  return {
+    totalCostPriceValue: costPrice,
+    totalOverhead: overhead,
+    totalStockValue: stockValue,
+    totalEstimatedIncome: income,
+    /** @deprecated use totalEstimatedIncome */
+    totalRetailValue: income,
+    totalEstimatedProfit: income - stockValue,
+  };
+}
+
+/** Per-product line of a branch or warehouse inventory row, with the same value split. */
+function inventoryProductLine(row) {
+  const cp = row.product?.costPrice ?? 0;
+  const cpe = row.product?.costPriceExpenses ?? 0;
+  const totalCost = cp + cpe;
+  const unitPrice = row.product?.price ?? 0;
+  return {
+    productId: row.productId,
+    name: row.product?.name ?? "—",
+    category: row.product?.category ?? "—",
+    quantity: row.quantity,
+    lowStockAlert: row.lowStockAlert,
+    isLowStock: row.quantity <= row.lowStockAlert,
+    supplier: row.supplier || null,
+    unitCostPrice: cp,
+    unitCostPriceExpenses: cpe,
+    unitTotalCost: totalCost,
+    unitPrice,
+    unitProfit: unitPrice - totalCost,
+    lineCostPriceValue: row.quantity * cp,
+    lineOverheadValue: row.quantity * cpe,
+    lineCostValue: row.quantity * totalCost,
+    lineEstimatedIncome: row.quantity * unitPrice,
+    lineEstimatedProfit: row.quantity * (unitPrice - totalCost),
+  };
+}
+
+const sumBy = (rows, pick) => rows.reduce((acc, r) => acc + Number(pick(r) || 0), 0);
+
+/** Rollup of stockValueFigures across summaries. */
+function rollupStockValue(summaries) {
+  return stockValueFigures({
+    costPriceTotal: sumBy(summaries, (s) => s.totalCostPriceValue),
+    overheadTotal: sumBy(summaries, (s) => s.totalOverhead),
+    retailTotal: sumBy(summaries, (s) => s.totalEstimatedIncome),
+  });
+}
+
 // ── Overview stats ────────────────────────────────────────────────────────────
 router.get("/overview-stats", authenticate, (req, res) => {
   const branchWhere = resolveBranchWhere(req, "branchId");
@@ -716,7 +785,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         branchId: scopeBranchId ?? null,
         rollup: {
           branchesListed: 0, activeBranches: 0, distinctSkus: 0, totalPieces: 0,
-          totalStockValue: 0, totalOverhead: 0, totalRetailValue: 0, lowStockLines: 0,
+          ...stockValueFigures(), lowStockLines: 0,
           salesCount: 0, salesRevenue: 0, itemsSold: 0, totalExpenses: 0, staffCount: 0,
           unassignedStaff: 0, unlinkedWarehouses: 0,
         },
@@ -749,9 +818,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         SELECT bi."branchId" AS "branchId",
                COUNT(*) FILTER (WHERE bi.quantity > 0)::int AS "skuCount",
                COALESCE(SUM(bi.quantity), 0)::int AS "pieces",
-               COALESCE(SUM(bi.quantity * (COALESCE(p."costPrice", 0) + COALESCE(p."costPriceExpenses", 0))), 0)::double precision AS "costTotal",
-               COALESCE(SUM(bi.quantity * COALESCE(p."costPriceExpenses", 0)), 0)::double precision AS "overheadTotal",
-               COALESCE(SUM(bi.quantity * COALESCE(p.price, 0)), 0)::double precision AS "retailTotal",
+               ${stockValueSql("bi")},
                COUNT(*) FILTER (WHERE bi.quantity <= bi."lowStockAlert")::int AS "lowLines"
         FROM branch_inventory bi
         JOIN products p ON p.id = bi."productId"
@@ -860,10 +927,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         warehouseCount: Number(warehouseById[b.id]?._count?.id ?? 0),
         distinctSkus: Number(st.skuCount ?? 0),
         totalPieces: pieces,
-        totalStockValue: Number(st.costTotal ?? 0),
-        /** Product overhead (costPriceExpenses) carried by the stock on this outlet's shelves. */
-        totalOverhead: Number(st.overheadTotal ?? 0),
-        totalRetailValue: Number(st.retailTotal ?? 0),
+        ...stockValueFigures(st),
         lowStockLines: Number(st.lowLines ?? 0),
         salesCount,
         salesRevenue,
@@ -891,28 +955,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         include: { product: { select: { name: true, category: true, costPrice: true, costPriceExpenses: true, price: true } } },
       });
       productLines = rows
-        .map((bi) => {
-          const cp = bi.product?.costPrice ?? 0;
-          const cpe = bi.product?.costPriceExpenses ?? 0;
-          const totalCost = cp + cpe;
-          const unitPrice = bi.product?.price ?? 0;
-          const unitProfit = unitPrice - totalCost;
-          return {
-            productId: bi.productId,
-            name: bi.product?.name ?? "—",
-            category: bi.product?.category ?? "—",
-            quantity: bi.quantity,
-            lowStockAlert: bi.lowStockAlert,
-            isLowStock: bi.quantity <= bi.lowStockAlert,
-            supplier: bi.supplier || null,
-            unitCostPrice: cp,
-            unitCostPriceExpenses: cpe,
-            unitTotalCost: totalCost,
-            unitProfit,
-            lineCostValue: bi.quantity * totalCost,
-            unitPrice,
-          };
-        })
+        .map(inventoryProductLine)
         .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     }
 
@@ -949,9 +992,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         activeBranches: summaries.filter((s) => s.isActive).length,
         distinctSkus: total((s) => s.distinctSkus),
         totalPieces: total((s) => s.totalPieces),
-        totalStockValue: total((s) => s.totalStockValue),
-        totalOverhead: total((s) => s.totalOverhead),
-        totalRetailValue: total((s) => s.totalRetailValue),
+        ...rollupStockValue(summaries),
         lowStockLines: total((s) => s.lowStockLines),
         salesCount,
         salesRevenue,
@@ -1009,48 +1050,67 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
       include: { branch: { select: { id: true, name: true } } },
     });
 
-    const summaries = [];
-    let rollupPieces = 0;
-    let rollupCost = 0;
-    let rollupSkus = 0;
+    const warehouseIds = list.map((w) => w.id);
+    const transferDateClause = prismaSaleCreatedAtClause(startDate, endDate);
+    const [stockRows, transferOutRows, transferInRows] = warehouseIds.length
+      ? await Promise.all([
+          prisma.$queryRawUnsafe(
+            `
+            SELECT wi."warehouseId" AS "warehouseId",
+                   COUNT(*) FILTER (WHERE wi.quantity > 0)::int AS "skuCount",
+                   COALESCE(SUM(wi.quantity), 0)::bigint AS "pieces",
+                   ${stockValueSql("wi")},
+                   COUNT(*) FILTER (WHERE wi.quantity <= wi."lowStockAlert")::int AS "lowLines"
+            FROM warehouse_inventory wi
+            JOIN products p ON p.id = wi."productId"
+            WHERE wi."warehouseId" = ANY($1::int[])
+            GROUP BY wi."warehouseId"
+            `,
+            warehouseIds
+          ),
+          prisma.stockTransfer.groupBy({
+            by: ["fromWarehouseId"],
+            where: { fromWarehouseId: { in: warehouseIds }, ...transferDateClause },
+            _count: { id: true },
+          }),
+          prisma.stockTransfer.groupBy({
+            by: ["toWarehouseId"],
+            where: { toWarehouseId: { in: warehouseIds }, ...transferDateClause },
+            _count: { id: true },
+          }),
+        ])
+      : [[], [], []];
 
-    for (const w of list) {
-      const agg = await prisma.$queryRawUnsafe(
-        `
-        SELECT
-          COUNT(*) FILTER (WHERE wi.quantity > 0)::int AS "skuCount",
-          COALESCE(SUM(wi.quantity), 0)::bigint AS "pieces",
-          COALESCE(SUM(wi.quantity * (COALESCE(p."costPrice", 0) + COALESCE(p."costPriceExpenses", 0))), 0)::double precision AS "costTotal"
-        FROM warehouse_inventory wi
-        JOIN products p ON p.id = wi."productId"
-        WHERE wi."warehouseId" = $1
-        `,
-        w.id
-      );
-      const r = agg[0] || {};
-      const skuCount = Number(r.skuCount ?? 0);
+    const stockByWarehouse = Object.fromEntries(stockRows.map((r) => [r.warehouseId, r]));
+    const outByWarehouse = Object.fromEntries(transferOutRows.map((r) => [r.fromWarehouseId, r._count.id]));
+    const inByWarehouse = Object.fromEntries(transferInRows.map((r) => [r.toWarehouseId, r._count.id]));
+
+    const summaries = list.map((w) => {
+      const r = stockByWarehouse[w.id] || {};
       const pieces = Number(r.pieces ?? 0);
-      const costTotal = Number(r.costTotal ?? 0);
-
-      summaries.push({
+      const figures = stockValueFigures(r);
+      return {
         warehouseId: w.id,
         warehouseName: w.name,
         location: w.location,
         branchId: w.branchId,
         branchName: w.branch?.name ?? null,
-        distinctSkus: skuCount,
+        isActive: w.isActive,
+        createdAt: w.createdAt,
+        distinctSkus: Number(r.skuCount ?? 0),
         totalPieces: pieces,
-        totalCostValue: costTotal,
+        ...figures,
+        /** @deprecated use totalStockValue */
+        totalCostValue: figures.totalStockValue,
+        lowStockLines: Number(r.lowLines ?? 0),
+        transfersIn: Number(inByWarehouse[w.id] ?? 0),
+        transfersOut: Number(outByWarehouse[w.id] ?? 0),
         stockNote:
           pieces === 0
             ? "No quantities recorded yet — receive stock via Warehouses → Stock (or transfers from a branch)."
             : null,
-      });
-
-      rollupPieces += pieces;
-      rollupCost += costTotal;
-      rollupSkus += skuCount;
-    }
+      };
+    });
 
     /** Product detail when one warehouse is selected */
     let productLines = [];
@@ -1069,25 +1129,7 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
         orderBy: { productId: "asc" },
       });
       productLines = wis
-        .map((wi) => {
-          const cp = wi.product?.costPrice ?? 0;
-          const cpe = wi.product?.costPriceExpenses ?? 0;
-          const totalCost = cp + cpe;
-          const unitPrice = wi.product?.price ?? 0;
-          const unitProfit = unitPrice - totalCost;
-          return {
-            productId: wi.productId,
-            name: wi.product?.name ?? "—",
-            category: wi.product?.category ?? "—",
-            quantity: wi.quantity,
-            unitCostPrice: cp,
-            unitCostPriceExpenses: cpe,
-            unitTotalCost: totalCost,
-            unitPrice,
-            unitProfit,
-            lineCostValue: wi.quantity * totalCost,
-          };
-        })
+        .map(inventoryProductLine)
         .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     }
 
@@ -1203,6 +1245,7 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
     });
 
     const sharedListed = summaries.filter((sm) => sm.branchId == null).length;
+    const warehouseStock = rollupStockValue(summaries);
 
     res.json({
       dateFiltered: !!(startDate || endDate),
@@ -1211,9 +1254,14 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
       summaries,
       rollup: {
         warehousesListed: summaries.length,
-        distinctSkusHedged: rollupSkus,
-        totalPieces: rollupPieces,
-        totalCostValue: rollupCost,
+        distinctSkusHedged: sumBy(summaries, (sm) => sm.distinctSkus),
+        totalPieces: sumBy(summaries, (sm) => sm.totalPieces),
+        ...warehouseStock,
+        /** @deprecated use totalStockValue */
+        totalCostValue: warehouseStock.totalStockValue,
+        lowStockLines: sumBy(summaries, (sm) => sm.lowStockLines),
+        transfersIn: sumBy(summaries, (sm) => sm.transfersIn),
+        transfersOut: sumBy(summaries, (sm) => sm.transfersOut),
         sharedWarehousesListed: sharedListed,
         // Only explain shared warehouses when a branch filter is on, which is the case where
         // extra rows look unexpected. Unfiltered views need no note.

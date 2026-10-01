@@ -13,6 +13,43 @@ const pieces = (n) => `${num(n)} ${num(n) === 1 ? 'pc' : 'pcs'}`
 const moneyText = (cell) => (cell && typeof cell === 'object' ? cell.text ?? '' : String(cell ?? ''))
 
 /**
+ * Stock on hand split the same way on the branches and warehouse reports.
+ * `r` carries the backend's stockValueFigures fields; `money` formats a number.
+ * Profit carries a colour for the on-screen cards; exports ignore it.
+ */
+export function stockValueItems(r, money) {
+  const profit = num(r.totalEstimatedProfit)
+  return [
+    { label: 'Cost value (CP)', value: money(num(r.totalCostPriceValue)) },
+    { label: 'Overhead', value: money(num(r.totalOverhead)) },
+    { label: 'Stock value (CP + overhead)', value: money(num(r.totalStockValue)) },
+    { label: 'Estimated income', value: money(num(r.totalEstimatedIncome ?? r.totalRetailValue)) },
+    {
+      label: 'Estimated profit',
+      value: money(profit),
+      color: profit >= 0 ? 'var(--success)' : 'var(--danger)',
+    },
+  ]
+}
+
+/** Per-row stock value cells, in the order of STOCK_VALUE_COLUMNS. */
+const STOCK_VALUE_COLUMNS = ['Cost value', 'Overhead', 'Stock value', 'Est. income', 'Est. profit']
+const stockValueCells = (r, money) => [
+  money(num(r.totalCostPriceValue)),
+  money(num(r.totalOverhead)),
+  money(num(r.totalStockValue)),
+  money(num(r.totalEstimatedIncome ?? r.totalRetailValue)),
+  money(num(r.totalEstimatedProfit)),
+]
+const stockValueTotals = (rows, money) => [
+  money(sum(rows, (r) => r.totalCostPriceValue)),
+  money(sum(rows, (r) => r.totalOverhead)),
+  money(sum(rows, (r) => r.totalStockValue)),
+  money(sum(rows, (r) => r.totalEstimatedIncome ?? r.totalRetailValue)),
+  money(sum(rows, (r) => r.totalEstimatedProfit)),
+]
+
+/**
  * What each report can leave out of a download. Every report offers the same
  * kind of choice the sales report does, so Reports.jsx renders one modal for
  * all of them. Ids are shared: 'both' is always valid, 'lines' is always the
@@ -444,9 +481,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         { label: 'Warehouses without a branch', value: num(r.unlinkedWarehouses) },
         { label: 'SKU lines', value: num(r.distinctSkus) },
         { label: 'Pieces on shelves', value: num(r.totalPieces) },
-        { label: 'Stock value (cost)', value: money(r.totalStockValue) },
-        { label: 'Overhead in stock', value: money(r.totalOverhead ?? 0) },
-        { label: 'Stock value (retail)', value: money(r.totalRetailValue) },
+        ...stockValueItems(r, money),
         { label: 'Low stock lines', value: num(r.lowStockLines) },
       ],
     })
@@ -492,11 +527,11 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         title: 'Branch profiles and figures',
         columns: [
           '#', 'Branch', 'Location', 'Phone', 'Status', 'Opened', 'Staff', 'Warehouses',
-          'SKU lines', 'Pieces', 'Stock value', 'Overhead', 'Low lines', 'Sales', 'Revenue', 'Expenses',
+          'SKU lines', 'Pieces', ...STOCK_VALUE_COLUMNS, 'Low lines', 'Sales', 'Revenue', 'Expenses',
         ],
         align: [
           'right', 'left', 'left', 'left', 'left', 'left', 'right', 'right',
-          'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right',
+          'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right',
         ],
         rows: sums.map((b, i) => [
           i + 1,
@@ -509,8 +544,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
           num(b.warehouseCount),
           num(b.distinctSkus),
           num(b.totalPieces),
-          money(b.totalStockValue),
-          money(b.totalOverhead ?? 0),
+          ...stockValueCells(b, money),
           num(b.lowStockLines),
           num(b.salesCount),
           money(b.salesRevenue),
@@ -523,8 +557,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
               sum(sums, (b) => b.warehouseCount),
               sum(sums, (b) => b.distinctSkus),
               sum(sums, (b) => b.totalPieces),
-              money(sum(sums, (b) => b.totalStockValue)),
-              money(sum(sums, (b) => b.totalOverhead)),
+              ...stockValueTotals(sums, money),
               sum(sums, (b) => b.lowStockLines),
               sum(sums, (b) => b.salesCount),
               money(sum(sums, (b) => b.salesRevenue)),
@@ -534,35 +567,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
       })
 
       if (lines.length) {
-        model.sections.push({
-          kind: 'table',
-          title: 'Product detail (single branch)',
-          columns: ['#', 'Product', 'Category', 'Qty', 'Alert level', 'Unit CP', 'Unit Overhead', 'Unit Total Cost', 'Unit SP', 'Unit Profit', 'Line value', 'Supplier', 'Status'],
-          align: ['right', 'left', 'left', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'left', 'left'],
-          rows: lines.map((p, i) => [
-            i + 1,
-            p.name,
-            p.category ?? '—',
-            num(p.quantity),
-            num(p.lowStockAlert),
-            money(p.unitCostPrice),
-            money(p.unitCostPriceExpenses),
-            money(p.unitTotalCost ?? (num(p.unitCostPrice) + num(p.unitCostPriceExpenses))),
-            money(p.unitPrice),
-            money(p.unitProfit ?? (num(p.unitPrice) - (num(p.unitCostPrice) + num(p.unitCostPriceExpenses)))),
-            money(p.lineCostValue),
-            p.supplier || '—',
-            p.isLowStock ? 'Low' : 'OK',
-          ]),
-          footer: [
-            '', 'Total', '',
-            sum(lines, (p) => p.quantity),
-            '', '', '', '', '', '',
-            money(sum(lines, (p) => p.lineCostValue)),
-            '',
-            `${lines.filter((p) => p.isLowStock).length} low`,
-          ],
-        })
+        model.sections.push(productDetailSection(lines, money, 'Product detail (single branch)'))
       }
 
       model.sections.push({
@@ -607,7 +612,10 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         { label: 'Warehouses listed', value: num(r.warehousesListed ?? sums.length) },
         { label: 'SKU lines (sum of rows)', value: r.distinctSkusHedged ?? '—' },
         { label: 'Pieces on hand', value: num(r.totalPieces) },
-        { label: 'Warehouse stock value', value: money(r.totalCostValue) },
+        ...stockValueItems(r, money),
+        { label: 'Low stock lines', value: num(r.lowStockLines) },
+        { label: 'Transfers in', value: num(r.transfersIn) },
+        { label: 'Transfers out', value: num(r.transfersOut) },
       ],
     })
     model.sections.push({
@@ -647,57 +655,43 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
       model.sections.push({
         kind: 'table',
         title: 'Warehouse balances',
-        columns: ['#', 'Warehouse', 'Linked outlet', 'SKU lines', 'Pieces', 'Value (cost)', 'Note'],
-        align: ['right', 'left', 'left', 'right', 'right', 'right', 'left'],
+        columns: [
+          '#', 'Warehouse', 'Linked outlet', 'Opened', 'SKU lines', 'Pieces',
+          ...STOCK_VALUE_COLUMNS, 'Low lines', 'Transfers in', 'Transfers out', 'Note',
+        ],
+        align: [
+          'right', 'left', 'left', 'left', 'right', 'right',
+          'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'left',
+        ],
         rows: sums.map((s, i) => [
           i + 1,
           s.warehouseName,
           [s.branchName ?? '—', s.location].filter(Boolean).join(' · '),
+          { text: fmtDate(s.createdAt), value: s.createdAt ?? '' },
           num(s.distinctSkus),
           num(s.totalPieces),
-          money(s.totalCostValue),
+          ...stockValueCells(s, money),
+          num(s.lowStockLines),
+          num(s.transfersIn),
+          num(s.transfersOut),
           oneLine(s.stockNote) || '—',
         ]),
         footer: sums.length
           ? [
-              '',
-              'Total',
-              '',
+              '', 'Total', '', '',
               sum(sums, (s) => s.distinctSkus),
               sum(sums, (s) => s.totalPieces),
-              money(sum(sums, (s) => s.totalCostValue)),
+              ...stockValueTotals(sums, money),
+              sum(sums, (s) => s.lowStockLines),
+              sum(sums, (s) => s.transfersIn),
+              sum(sums, (s) => s.transfersOut),
               '',
             ]
           : null,
       })
 
       if (lines.length) {
-        model.sections.push({
-          kind: 'table',
-          title: 'Product detail (single warehouse)',
-          columns: ['#', 'Product', 'Category', 'Qty', 'Unit CP', 'Unit Overhead', 'Unit Total Cost', 'Unit SP', 'Unit Profit', 'Line value'],
-          align: ['right', 'left', 'left', 'right', 'right', 'right', 'right', 'right', 'right', 'right'],
-          rows: lines.map((p, i) => [
-            i + 1,
-            p.name,
-            p.category ?? '—',
-            num(p.quantity),
-            money(p.unitCostPrice),
-            money(p.unitCostPriceExpenses),
-            money(p.unitTotalCost ?? (num(p.unitCostPrice) + num(p.unitCostPriceExpenses))),
-            money(p.unitPrice),
-            money(p.unitProfit ?? (num(p.unitPrice) - (num(p.unitCostPrice) + num(p.unitCostPriceExpenses)))),
-            money(p.lineCostValue),
-          ]),
-          footer: [
-            '',
-            'Total',
-            '',
-            sum(lines, (p) => p.quantity),
-            '', '', '', '', '',
-            money(sum(lines, (p) => p.lineCostValue)),
-          ],
-        })
+        model.sections.push(productDetailSection(lines, money, 'Product detail (single warehouse)'))
       }
 
       model.sections.push({
@@ -737,6 +731,49 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
   }
 
   return model
+}
+
+/** One row per product on hand, shared by the branches and warehouse reports. */
+function productDetailSection(lines, money, title) {
+  return {
+    kind: 'table',
+    title,
+    columns: [
+      '#', 'Product', 'Category', 'Qty', 'Alert level', 'Unit CP', 'Unit Overhead', 'Unit Total Cost',
+      'Unit SP', 'Unit Profit', 'Stock value', 'Est. income', 'Est. profit', 'Supplier', 'Status',
+    ],
+    align: [
+      'right', 'left', 'left', 'right', 'right', 'right', 'right', 'right',
+      'right', 'right', 'right', 'right', 'right', 'left', 'left',
+    ],
+    rows: lines.map((p, i) => [
+      i + 1,
+      p.name,
+      p.category ?? '—',
+      num(p.quantity),
+      num(p.lowStockAlert),
+      money(p.unitCostPrice),
+      money(p.unitCostPriceExpenses),
+      money(p.unitTotalCost ?? (num(p.unitCostPrice) + num(p.unitCostPriceExpenses))),
+      money(p.unitPrice),
+      money(p.unitProfit ?? (num(p.unitPrice) - (num(p.unitCostPrice) + num(p.unitCostPriceExpenses)))),
+      money(p.lineCostValue),
+      money(num(p.lineEstimatedIncome)),
+      money(num(p.lineEstimatedProfit)),
+      p.supplier || '—',
+      p.isLowStock ? 'Low' : 'OK',
+    ]),
+    footer: [
+      '', 'Total', '',
+      sum(lines, (p) => p.quantity),
+      '', '', '', '', '', '',
+      money(sum(lines, (p) => p.lineCostValue)),
+      money(sum(lines, (p) => p.lineEstimatedIncome)),
+      money(sum(lines, (p) => p.lineEstimatedProfit)),
+      '',
+      `${lines.filter((p) => p.isLowStock).length} low`,
+    ],
+  }
 }
 
 /** The size x quantity blocks shared by the sales, warehouse and stock reports. */

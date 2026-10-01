@@ -157,3 +157,144 @@ export const TOTAL_ROW_STYLE = {
   borderTop: '2px solid var(--border)',
   background: 'var(--surface2)',
 }
+
+const n0 = (n) => Number(n) || 0
+const profitColor = (n) => (n0(n) >= 0 ? 'var(--success)' : 'var(--danger)')
+const RIGHT = { textAlign: 'right' }
+
+/**
+ * Stock value split shared by the branches and warehouse tables: cost price,
+ * overhead, their sum, what the stock should sell for, and the gap between.
+ */
+export const STOCK_VALUE_COLUMN_COUNT = 5
+
+export function StockValueHeaders() {
+  return (
+    <>
+      <th style={RIGHT} title="Quantity × cost price">Cost value</th>
+      <th style={RIGHT} title="Quantity × overhead per unit">Overhead</th>
+      <th style={RIGHT} title="Cost value + overhead">Stock value</th>
+      <th style={RIGHT} title="Quantity × selling price">Est. income</th>
+      <th style={RIGHT} title="Estimated income − stock value">Est. profit</th>
+    </>
+  )
+}
+
+export function StockValueCells({ row, fmt }) {
+  return (
+    <>
+      <td style={{ ...RIGHT, color: 'var(--text-muted)' }}>{fmt(n0(row.totalCostPriceValue))}</td>
+      <td style={{ ...RIGHT, color: 'var(--text-muted)' }}>{fmt(n0(row.totalOverhead))}</td>
+      <td style={{ ...RIGHT, fontWeight: 600 }}>{fmt(n0(row.totalStockValue))}</td>
+      <td style={RIGHT}>{fmt(n0(row.totalEstimatedIncome ?? row.totalRetailValue))}</td>
+      <td style={{ ...RIGHT, fontWeight: 700, color: profitColor(row.totalEstimatedProfit) }}>
+        {fmt(n0(row.totalEstimatedProfit))}
+      </td>
+    </>
+  )
+}
+
+export function StockValueTotalCells({ rows, fmt }) {
+  const total = (pick) => rows.reduce((acc, r) => acc + n0(pick(r)), 0)
+  return (
+    <StockValueCells
+      fmt={fmt}
+      row={{
+        totalCostPriceValue: total((r) => r.totalCostPriceValue),
+        totalOverhead: total((r) => r.totalOverhead),
+        totalStockValue: total((r) => r.totalStockValue),
+        totalEstimatedIncome: total((r) => r.totalEstimatedIncome ?? r.totalRetailValue),
+        totalEstimatedProfit: total((r) => r.totalEstimatedProfit),
+      }}
+    />
+  )
+}
+
+/** One row per product on hand at a single branch or warehouse. */
+export function StockProductTable({ lines, fmt }) {
+  const totals = lines.reduce(
+    (acc, p) => ({
+      qty: acc.qty + n0(p.quantity),
+      value: acc.value + n0(p.lineCostValue),
+      income: acc.income + n0(p.lineEstimatedIncome),
+      profit: acc.profit + n0(p.lineEstimatedProfit),
+      low: acc.low + (p.isLowStock ? 1 : 0),
+    }),
+    { qty: 0, value: 0, income: 0, profit: 0, low: 0 }
+  )
+  return (
+    <div className="table-container">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th style={{ width: 44, textAlign: 'center' }}>#</th>
+            <th>Product</th>
+            <th>Category</th>
+            <th style={RIGHT}>Qty</th>
+            <th style={RIGHT}>Alert level</th>
+            <th style={RIGHT}>Unit CP</th>
+            <th style={RIGHT}>Unit Overhead</th>
+            <th style={RIGHT}>Unit Total Cost</th>
+            <th style={RIGHT}>Unit SP</th>
+            <th style={RIGHT}>Unit Profit</th>
+            <th style={RIGHT} title="Qty × unit total cost">Stock value</th>
+            <th style={RIGHT} title="Qty × unit SP">Est. income</th>
+            <th style={RIGHT} title="Qty × unit profit">Est. profit</th>
+            <th>Supplier</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.length === 0 && (
+            <tr>
+              <td colSpan={15} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px 0' }}>
+                No products match this search.
+              </td>
+            </tr>
+          )}
+          {lines.map((p, idx) => (
+            <tr key={p.productId}>
+              <td style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>{idx + 1}</td>
+              <td style={{ fontWeight: 600 }}>{p.name}</td>
+              <td><span className="badge badge-info">{p.category ?? '—'}</span></td>
+              <td style={RIGHT}>{n0(p.quantity)}</td>
+              <td style={RIGHT}>{n0(p.lowStockAlert)}</td>
+              <td style={{ ...RIGHT, color: 'var(--text-muted)' }}>{fmt(n0(p.unitCostPrice))}</td>
+              <td style={{ ...RIGHT, color: 'var(--text-muted)' }}>{fmt(n0(p.unitCostPriceExpenses))}</td>
+              <td style={{ ...RIGHT, fontWeight: 600 }}>
+                {fmt(p.unitTotalCost ?? n0(p.unitCostPrice) + n0(p.unitCostPriceExpenses))}
+              </td>
+              <td style={RIGHT}>{fmt(n0(p.unitPrice))}</td>
+              <td style={{ ...RIGHT, fontWeight: 700, color: profitColor(p.unitProfit) }}>{fmt(n0(p.unitProfit))}</td>
+              <td style={{ ...RIGHT, fontWeight: 600 }}>{fmt(n0(p.lineCostValue))}</td>
+              <td style={RIGHT}>{fmt(n0(p.lineEstimatedIncome))}</td>
+              <td style={{ ...RIGHT, fontWeight: 700, color: profitColor(p.lineEstimatedProfit) }}>
+                {fmt(n0(p.lineEstimatedProfit))}
+              </td>
+              <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{p.supplier || '—'}</td>
+              <td>
+                <span className={`badge ${p.isLowStock ? 'badge-warning' : 'badge-success'}`}>
+                  {p.isLowStock ? 'Low' : 'OK'}
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+        {lines.length > 0 && (
+          <tfoot>
+            <tr style={TOTAL_ROW_STYLE}>
+              <td colSpan={3}>Total</td>
+              <td style={RIGHT}>{totals.qty}</td>
+              <td colSpan={6} />
+              <td style={RIGHT}>{fmt(totals.value)}</td>
+              <td style={RIGHT}>{fmt(totals.income)}</td>
+              <td style={{ ...RIGHT, color: profitColor(totals.profit) }}>{fmt(totals.profit)}</td>
+              <td />
+              <td>{totals.low} low</td>
+            </tr>
+          </tfoot>
+        )}
+      </table>
+    </div>
+  )
+}

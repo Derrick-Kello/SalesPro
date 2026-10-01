@@ -10,14 +10,20 @@ import {
   TableSelectCell,
   TableSelectHeader,
 } from '../table/TableColumns'
-import { fmtDateTime } from '../../utils/dateFormat'
+import { fmtDate, fmtDateTime } from '../../utils/dateFormat'
 import { groupProductsBySize } from '../../utils/sizeBreakdown'
+import { stockValueItems } from '../../utils/reportModels'
 import {
   ReportEmpty,
   ReportSearch,
   ReportStats,
   ReportTabs,
+  STOCK_VALUE_COLUMN_COUNT,
   SizeGrids,
+  StockProductTable,
+  StockValueCells,
+  StockValueHeaders,
+  StockValueTotalCells,
   TOTAL_ROW_STYLE,
   filterRows,
   filterSizeGroups,
@@ -82,6 +88,7 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
       filterRows(lines, searchProducts, [
         (row) => row.name,
         (row) => row.category,
+        (row) => row.supplier,
       ]),
     [lines, searchProducts]
   )
@@ -118,13 +125,11 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
     (acc, s) => ({
       skus: acc.skus + num(s.distinctSkus),
       qty: acc.qty + num(s.totalPieces),
-      value: acc.value + num(s.totalCostValue),
+      low: acc.low + num(s.lowStockLines),
+      transfersIn: acc.transfersIn + num(s.transfersIn),
+      transfersOut: acc.transfersOut + num(s.transfersOut),
     }),
-    { skus: 0, qty: 0, value: 0 }
-  )
-  const lineTotals = filteredLines.reduce(
-    (acc, p) => ({ qty: acc.qty + num(p.quantity), value: acc.value + num(p.lineCostValue) }),
-    { qty: 0, value: 0 }
+    { skus: 0, qty: 0, low: 0, transfersIn: 0, transfersOut: 0 }
   )
   const xferTotals = filteredXfers.reduce(
     (acc, t) => ({ qty: acc.qty + num(t.quantity), value: acc.value + num(t.totalCostRecorded) }),
@@ -167,13 +172,15 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
 
         <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14, maxWidth: 800, lineHeight: 1.5 }}>
           Stock here is counted per warehouse (isolated ledger). Outlet stock only changes via Transfers —
-          warehouse restock is handled under Purchase → Receive stock or Warehouses → Stock.
+          warehouse restock is handled under Purchase → Receive stock or Warehouses → Stock. Stock value is
+          cost price plus overhead. Estimated income is the same stock at selling price, and estimated profit
+          is the gap between the two.
         </p>
 
         {data.dateFiltered === true && (
           <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14, maxWidth: 720 }}>
-            Transfer history filtered from <strong>{data.startDate ?? '…'}</strong> to{' '}
-            <strong>{data.endDate ?? '…'}</strong>.
+            Transfers filtered from <strong>{data.startDate ?? '…'}</strong> to{' '}
+            <strong>{data.endDate ?? '…'}</strong>. Stock is always the level on hand right now.
           </p>
         )}
         {data.dateFiltered === false && (
@@ -216,7 +223,12 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
             { label: 'Warehouses listed', value: r.warehousesListed ?? sums.length ?? 0 },
             { label: 'SKU lines (Σ rows)', value: r.distinctSkusHedged ?? '—' },
             { label: 'Pieces on hand (Σ)', value: r.totalPieces ?? 0 },
-            { label: 'Warehouse stock value', value: fmt(r.totalCostValue ?? 0), tone: 'success' },
+            {
+              label: 'Warehouse stock value',
+              value: fmt(r.totalStockValue ?? r.totalCostValue ?? 0),
+              sub: `Est. profit ${fmt(r.totalEstimatedProfit ?? 0)}`,
+              tone: 'success',
+            },
           ]}
         />
 
@@ -236,14 +248,17 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
                     <th>Linked outlet</th>
                     <th style={{ textAlign: 'right' }}>SKU lines</th>
                     <th style={{ textAlign: 'right' }}>Pieces</th>
-                    <th style={{ textAlign: 'right' }}>Value (cost)</th>
+                    <StockValueHeaders />
+                    <th style={{ textAlign: 'right' }}>Low lines</th>
+                    <th style={{ textAlign: 'right' }}>Transfers in</th>
+                    <th style={{ textAlign: 'right' }}>Transfers out</th>
                     <th>Note</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredSums.length === 0 && (
                     <tr>
-                      <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
+                      <td colSpan={9 + STOCK_VALUE_COLUMN_COUNT} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
                         No warehouses match this filter.
                       </td>
                     </tr>
@@ -251,13 +266,25 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
                   {filteredSums.map((row, idx) => (
                     <tr key={row.warehouseId}>
                       <TableNumberCell index={idx} />
-                      <td style={{ fontWeight: 600 }}>{row.warehouseName}</td>
-                      <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>
-                        {row.branchName ?? '—'}{row.location ? ` · ${row.location}` : ''}
+                      <td style={{ fontWeight: 600 }}>
+                        {row.warehouseName}
+                        {row.createdAt && (
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>
+                            since {fmtDate(row.createdAt)}
+                          </div>
+                        )}
                       </td>
-                      <td style={{ textAlign: 'right' }}>{row.distinctSkus ?? 0}</td>
-                      <td style={{ textAlign: 'right' }}>{row.totalPieces ?? 0}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(row.totalCostValue ?? 0)}</td>
+                      <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>
+                        {row.branchName ?? 'Shared'}{row.location ? ` · ${row.location}` : ''}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>{num(row.distinctSkus)}</td>
+                      <td style={{ textAlign: 'right' }}>{num(row.totalPieces)}</td>
+                      <StockValueCells row={row} fmt={fmt} />
+                      <td style={{ textAlign: 'right', color: num(row.lowStockLines) ? 'var(--warning)' : undefined }}>
+                        {num(row.lowStockLines)}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>{num(row.transfersIn)}</td>
+                      <td style={{ textAlign: 'right' }}>{num(row.transfersOut)}</td>
                       <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 280 }}>
                         {row.stockNote ?? '—'}
                       </td>
@@ -270,7 +297,10 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
                       <td colSpan={3}>Total</td>
                       <td style={{ textAlign: 'right' }}>{balanceTotals.skus}</td>
                       <td style={{ textAlign: 'right' }}>{balanceTotals.qty}</td>
-                      <td style={{ textAlign: 'right' }}>{fmt(balanceTotals.value)}</td>
+                      <StockValueTotalCells rows={filteredSums} fmt={fmt} />
+                      <td style={{ textAlign: 'right' }}>{balanceTotals.low}</td>
+                      <td style={{ textAlign: 'right' }}>{balanceTotals.transfersIn}</td>
+                      <td style={{ textAlign: 'right' }}>{balanceTotals.transfersOut}</td>
                       <td />
                     </tr>
                   </tfoot>
@@ -305,61 +335,9 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
             <ReportSearch
               value={searchProducts}
               onChange={setSearchProducts}
-              placeholder="Search product or category…"
+              placeholder="Search product, category or supplier…"
             />
-            <div className="table-container">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: 44, textAlign: 'center' }}>#</th>
-                    <th>Product</th>
-                    <th>Category</th>
-                    <th style={{ textAlign: 'right' }}>Qty</th>
-                    <th style={{ textAlign: 'right' }}>Unit CP</th>
-                    <th style={{ textAlign: 'right' }}>Unit Overhead</th>
-                    <th style={{ textAlign: 'right' }}>Unit Total Cost</th>
-                    <th style={{ textAlign: 'right' }}>Unit SP</th>
-                    <th style={{ textAlign: 'right' }}>Unit Profit</th>
-                    <th style={{ textAlign: 'right' }}>Line value</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredLines.length === 0 && (
-                    <tr>
-                      <td colSpan={10} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px 0' }}>
-                        No products match search.
-                      </td>
-                    </tr>
-                  )}
-                  {filteredLines.map((p, idx) => (
-                    <tr key={p.productId}>
-                      <TableNumberCell index={idx} />
-                      <td style={{ fontWeight: 600 }}>{p.name}</td>
-                      <td><span className="badge badge-info">{p.category ?? '—'}</span></td>
-                      <td style={{ textAlign: 'right' }}>{p.quantity}</td>
-                      <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(p.unitCostPrice ?? 0)}</td>
-                      <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmt(p.unitCostPriceExpenses ?? 0)}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(p.unitTotalCost ?? ((p.unitCostPrice ?? 0) + (p.unitCostPriceExpenses ?? 0)))}</td>
-                      <td style={{ textAlign: 'right' }}>{fmt(p.unitPrice ?? 0)}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 700, color: (p.unitProfit ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
-                        {fmt(p.unitProfit ?? ((p.unitPrice ?? 0) - (p.unitTotalCost ?? p.unitCostPrice ?? 0)))}
-                      </td>
-                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(p.lineCostValue ?? 0)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-                {filteredLines.length > 0 && (
-                  <tfoot>
-                    <tr style={TOTAL_ROW_STYLE}>
-                      <td colSpan={3}>Total</td>
-                      <td style={{ textAlign: 'right' }}>{lineTotals.qty}</td>
-                      <td colSpan={5} />
-                      <td style={{ textAlign: 'right' }}>{fmt(lineTotals.value)}</td>
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
-            </div>
+            <StockProductTable lines={filteredLines} fmt={fmt} />
           </>
         )}
 
@@ -462,6 +440,18 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
                 { label: 'Warehouse → Warehouse', value: fmt(te.warehouseToWarehouseCost ?? 0) },
                 { label: 'Warehouse → Branch', value: fmt(te.warehouseToBranchCost ?? 0) },
                 { label: 'Branch → Warehouse', value: fmt(te.branchToWarehouseCost ?? 0) },
+              ]}
+              style={{ marginBottom: 8 }}
+            />
+            <h3 style={{ margin: '18px 0 12px', fontSize: 15, fontWeight: 700 }}>Stock standing now</h3>
+            <ReportStats
+              items={[
+                { label: 'SKU lines', value: num(r.distinctSkusHedged) },
+                { label: 'Pieces on hand', value: num(r.totalPieces) },
+                ...stockValueItems(r, fmt),
+                { label: 'Low stock lines', value: num(r.lowStockLines), tone: 'warning' },
+                { label: 'Transfers in', value: num(r.transfersIn) },
+                { label: 'Transfers out', value: num(r.transfersOut) },
               ]}
               style={{ marginBottom: 8 }}
             />
