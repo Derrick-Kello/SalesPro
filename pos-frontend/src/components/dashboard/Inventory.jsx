@@ -16,6 +16,9 @@ import { downloadReportCsv, downloadReportPdf } from '../../utils/reportExport'
 
 const isLow = (i) => i.quantity <= i.lowStockAlert
 
+// Same list as the backend's authorize() middleware
+const BUILT_IN_ROLES = ['ADMIN', 'BRANCH_MANAGER', 'MANAGER', 'CASHIER']
+
 function filterInventory(rows, search, locationOf) {
   const q = search.trim()
   if (!q) return rows
@@ -284,8 +287,10 @@ function WarehouseInventory() {
   const { user } = useAuth()
   const { can } = usePermissions()
   const { showError } = useAlert()
-  // The warehouse stock endpoints only take admins and managers
-  const canEdit = can('inventory.adjust') && (user?.role === 'ADMIN' || user?.role === 'MANAGER')
+  // Mirrors the warehouse stock endpoints: of the built-in roles only admins and
+  // managers get in, while custom roles (General Manager, …) go by permission alone
+  const roleAllowed = !BUILT_IN_ROLES.includes(user?.role) || user?.role === 'ADMIN' || user?.role === 'MANAGER'
+  const canEdit = can('inventory.adjust') && roleAllowed
 
   const [warehouses, setWarehouses]     = useState([])
   const [warehouseId, setWarehouseId]   = useState('')
