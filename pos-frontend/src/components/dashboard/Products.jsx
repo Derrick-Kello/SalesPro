@@ -24,6 +24,7 @@ import {
 import { useTableSelection } from '../../hooks/useTableSelection'
 import { TableBulkBar, TableNumberCell, TableSelectCell, TableSelectHeader } from '../table/TableColumns'
 import { bulkDeleteLoop } from '../../utils/bulkDelete'
+import { matchesSearch } from '../../utils/search'
 
 function downloadCsv(filename, csvText) {
   const bom = '\uFEFF'
@@ -638,14 +639,12 @@ export default function Products({ mode = 'parents' }) {
   const activeList = currentTab === 'parents' ? parentProducts : allProducts
 
   const filtered = activeList.filter((p) => {
-    const q = search.trim().toLowerCase()
+    const q = search.trim()
     if (!q) return true
     return (
-      productDisplayName(p).toLowerCase().includes(q) ||
-      (p.barcode && p.barcode.includes(search)) ||
-      p.category.toLowerCase().includes(q) ||
-      (p.tags || []).some((t) => t.name && String(t.name).toLowerCase().includes(q)) ||
-      (p.variants || []).some((v) => v.name && String(v.name).toLowerCase().includes(q))
+      (p.barcode && String(p.barcode).includes(q)) ||
+      matchesSearch(q, productDisplayName(p), p.name, p.category, (p.tags || []).map((t) => t.name)) ||
+      (p.variants || []).some((v) => matchesSearch(q, productDisplayName(p), v.name))
     )
   })
 

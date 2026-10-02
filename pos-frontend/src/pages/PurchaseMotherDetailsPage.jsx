@@ -17,6 +17,7 @@ import { destTypeLabel, parseDestValue, receiptDestination } from '../utils/purc
 import { MoreVertical, Search } from 'lucide-react'
 import PurchaseEditForm, { lineFromReceipt } from '../components/purchase/PurchaseEditForm'
 import { fmtDateTime } from '../utils/dateFormat'
+import { matchesSearch } from '../utils/search'
 
 function closeActionsMenu(e) {
   e.target.closest('details')?.removeAttribute('open')
@@ -79,10 +80,10 @@ export default function PurchaseMotherDetailsPage() {
   useEffect(() => { load() }, [mother, warehouseId, branchId, startDate, endDate])
 
   const filteredRows = useMemo(() => {
-    const q = tableSearch.trim().toLowerCase()
+    const q = tableSearch.trim()
     if (!q) return rows
     return rows.filter((r) =>
-      [
+      matchesSearch(q, [
         r.product?.name,
         receiptDestination(r).name,
         destTypeLabel(receiptDestination(r)),
@@ -91,7 +92,7 @@ export default function PurchaseMotherDetailsPage() {
         r.receivedBy?.fullName,
         r.paymentStatus,
         r.isPaid ? 'paid' : 'unpaid',
-      ].some((v) => String(v ?? '').toLowerCase().includes(q))
+      ])
     )
   }, [rows, tableSearch])
 

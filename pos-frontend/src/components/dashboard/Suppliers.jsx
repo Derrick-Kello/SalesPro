@@ -10,6 +10,7 @@ import { useTableSelection } from '../../hooks/useTableSelection'
 import { TableBulkBar, TableNumberCell, TableSelectCell, TableSelectHeader } from '../table/TableColumns'
 import { bulkDeleteLoop } from '../../utils/bulkDelete'
 import { useAlert } from '../../context/AlertContext'
+import { matchesSearch } from '../../utils/search'
 
 const EMPTY = { name: '', phone: '', email: '', address: '', company: '' }
 
@@ -53,11 +54,7 @@ export default function Suppliers() {
     load(true)
   }
 
-  const filtered = suppliers.filter(s =>
-    s.name.toLowerCase().includes(search.toLowerCase()) ||
-    (s.company && s.company.toLowerCase().includes(search.toLowerCase())) ||
-    (s.phone && s.phone.includes(search))
-  )
+  const filtered = suppliers.filter(s => matchesSearch(search, s.name, s.company, s.phone))
 
   const { selectedIds, bulkDeleting, setBulkDeleting, toggle, toggleAll, allSelected, clear } =
     useTableSelection(filtered)

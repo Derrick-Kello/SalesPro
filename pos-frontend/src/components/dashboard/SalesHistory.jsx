@@ -3,25 +3,25 @@ import { api } from '../../api/client'
 import RefreshButton from '../RefreshButton'
 import { useBranch } from '../../context/BranchContext'
 import { useCurrency } from '../../context/CurrencyContext'
+import { useAuth } from '../../context/AuthContext'
 import { usePermissions } from '../../context/PermissionContext'
 import Modal from '../Modal'
 import { LoadingRow } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
-import { useAuth } from '../../context/AuthContext'
 import { useAlert } from '../../context/AlertContext'
 import { Eye, Trash2, Pencil, Calendar } from 'lucide-react'
 import { TableNumberCell } from '../table/TableColumns'
 import { catalogUnitPriceForLine, saleHasMarkup, saleLineHasMarkup, saleLineHasDiscount } from '../../utils/salePricing'
-import { fmtDateTime } from '../../utils/dateFormat'
+import { fmtDateTime, toDatetimeLocalValue } from '../../utils/dateFormat'
 import DateRangeFilter from '../DateRangeFilter'
 
 export default function SalesHistory() {
-  const { user } = useAuth()
   const { showError } = useAlert()
   const { selectedBranchId } = useBranch()
   const { fmt } = useCurrency()
   const { can } = usePermissions()
+  const { user } = useAuth()
   const [sales, setSales]             = useState([])
   const [startDate, setStartDate]     = useState('')
   const [endDate, setEndDate]         = useState('')
@@ -119,7 +119,11 @@ export default function SalesHistory() {
     : s === 'CANCELLED' ? 'badge-danger'
     : 'badge-warning'
 
-  const isAdmin = user?.role === 'ADMIN'
+  // Admins always pass can(); other roles need the permission granted.
+  const canRecordPayment = can('sales.record_payment')
+  const canEditDate = can('sales.edit_date')
+  // Cost, overhead and profit stay with the admin; everyone else sees what was bought and paid.
+  const showCosts = user?.role === 'ADMIN'
 
   async function openPaymentEdit(row) {
     try {
@@ -128,13 +132,6 @@ export default function SalesHistory() {
       setEditAddition('')
       setEditOpen(true)
     } catch (_) { showError('Could not load sale') }
-  }
-
-  function toDatetimeLocalValue(iso) {
-    const d = new Date(iso)
-    if (Number.isNaN(d.getTime())) return ''
-    const pad = (n) => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
 
   async function openDateEdit(row) {
@@ -305,12 +302,12 @@ export default function SalesHistory() {
                     <button className="icon-btn primary" title="View details" disabled={viewLoading} onClick={() => viewSale(s.id)}>
                       <Eye size={13} strokeWidth={2} />
                     </button>
-                    {isAdmin && (
+                    {canEditDate && (
                       <button type="button" className="icon-btn primary" title="Edit sale date" onClick={() => openDateEdit(s)}>
                         <Calendar size={13} strokeWidth={2} />
                       </button>
                     )}
-                    {isAdmin && s.status === 'PARTIALLY_PAID' && (s.balanceDue ?? 0) > 0.02 && (
+                    {canRecordPayment && s.status === 'PARTIALLY_PAID' && (s.balanceDue ?? 0) > 0.02 && (
                       <button type="button" className="icon-btn primary" title="Record additional payment" onClick={() => openPaymentEdit(s)}>
                         <Pencil size={13} strokeWidth={2} />
                       </button>
@@ -350,6 +347,24 @@ export default function SalesHistory() {
             <div><span style={{ color: 'var(--text-muted)' }}>Customer: </span><strong>{detail.customer?.name || 'Walk-in'}</strong></div>
             <div><span style={{ color: 'var(--text-muted)' }}>Payment: </span><strong>{detail.payment?.method?.replace('_', ' ') || '—'}</strong></div>
           </div>
+          {!showCosts && (
+            <table className="report-table" style={{ marginBottom: 20 }}>
+              <thead>
+                <tr><th>Product</th><th>Qty</th><th>Price</th><th style={{ textAlign: 'right' }}>Total</th></tr>
+              </thead>
+              <tbody>
+                {detail.saleItems.map(i => (
+                  <tr key={i.id}>
+                    <td>{i.product.name}</td>
+                    <td>{i.quantity}</td>
+                    <td>{fmt(i.unitPrice)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(i.subtotal)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {showCosts && (
           <table className="report-table" style={{ marginBottom: 20 }}>
             <thead>
               <tr>
@@ -405,7 +420,8 @@ export default function SalesHistory() {
               )})}
             </tbody>
           </table>
-          <h4 style={{ fontSize: 14, marginBottom: 10, fontWeight: 700 }}>Pricing summary</h4>
+          )}
+          <h4 style={{ fontSize: 14, marginBottom: 10, fontWeight: 700 }}>{showCosts ? 'Pricing summary' : 'Summary'}</h4>
           {(() => {
             const saleCost = (detail.saleItems || []).reduce((acc, i) => {
               const cp = i.product?.costPrice ?? 0
@@ -417,7 +433,7 @@ export default function SalesHistory() {
               <div className="table-container" style={{ marginBottom: 14 }}>
                 <table className="data-table">
                   <tbody>
-                    <tr><td>Line items (before discount)</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(detail.totalAmount)}</td></tr>
+                    <tr><td>{showCosts ? 'Line items (before discount)' : 'Subtotal'}</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(detail.totalAmount)}</td></tr>
                     {detail.discount > 0 && (
                       <tr><td style={{ color: 'var(--danger)' }}>Discount (−)</td><td style={{ textAlign: 'right', color: 'var(--danger)', fontWeight: 600 }}>−{fmt(detail.discount)}</td></tr>
                     )}
@@ -433,9 +449,11 @@ export default function SalesHistory() {
                         {(detail.balanceDue ?? 0) > 0.02 ? fmt(detail.balanceDue) : '—'}
                       </td>
                     </tr>
-                    <tr><td>Total cost of items (CP + Overhead)</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(saleCost)}</td></tr>
-                    <tr style={{ fontWeight: 700, color: saleGrossProfit >= 0 ? 'var(--success)' : 'var(--danger)' }}>
-                      <td>Calculated profit (Net Revenue − Total Cost)</td><td style={{ textAlign: 'right' }}>{fmt(saleGrossProfit)}</td></tr>
+                    {showCosts && <>
+                      <tr><td>Total cost of items (CP + Overhead)</td><td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(saleCost)}</td></tr>
+                      <tr style={{ fontWeight: 700, color: saleGrossProfit >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                        <td>Calculated profit (Net Revenue − Total Cost)</td><td style={{ textAlign: 'right' }}>{fmt(saleGrossProfit)}</td></tr>
+                    </>}
                   </tbody>
                 </table>
               </div>
@@ -446,12 +464,12 @@ export default function SalesHistory() {
               Change given at checkout: <strong>{fmt(detail.payment.change)}</strong>
             </p>
           )}
-          {isAdmin && (
+          {canEditDate && (
             <button type="button" className="btn btn-outline btn-full" style={{ marginBottom: 8 }} onClick={() => { setDetailModal(false); openDateEdit(detail); }}>
               Edit sale date
             </button>
           )}
-          {isAdmin && detail.status === 'PARTIALLY_PAID' && (detail.balanceDue ?? 0) > 0.02 && (
+          {canRecordPayment && detail.status === 'PARTIALLY_PAID' && (detail.balanceDue ?? 0) > 0.02 && (
             <button type="button" className="btn btn-primary btn-full" style={{ marginBottom: 8 }} onClick={() => { setDetailModal(false); openPaymentEdit(detail); }}>
               Record additional payment
             </button>

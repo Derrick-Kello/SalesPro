@@ -1,6 +1,7 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { authenticate, authorize } = require("../middleware/auth");
+const { searchConditions, contains } = require("../utils/search");
 
 const router = express.Router();
 
@@ -47,17 +48,15 @@ router.get("/", async (req, res) => {
       }
     }
 
-    if (search && search.trim()) {
-      const q = search.trim();
-      where.OR = [
-        { userName: { contains: q, mode: "insensitive" } },
-        { action: { contains: q, mode: "insensitive" } },
-        { entity: { contains: q, mode: "insensitive" } },
-        { details: { contains: q, mode: "insensitive" } },
-        { entityId: { contains: q, mode: "insensitive" } },
-        { ipAddress: { contains: q, mode: "insensitive" } },
-      ];
-    }
+    const searchAnd = searchConditions(search, (word) => [
+      { userName: contains(word) },
+      { action: contains(word) },
+      { entity: contains(word) },
+      { details: contains(word) },
+      { entityId: contains(word) },
+      { ipAddress: contains(word) },
+    ]);
+    if (searchAnd.length) where.AND = searchAnd;
 
     const [logs, total] = await Promise.all([
       prisma.auditLog.findMany({

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import Modal from '../Modal'
+import { matchesSearch } from '../../utils/search'
 import { Plus, Pencil, Trash2, Search, Store, MapPin } from 'lucide-react'
 
 const EMPTY = { name: '', address: '', phone: '', email: '', managerId: '' }
@@ -50,10 +51,7 @@ export default function Stores() {
     load()
   }
 
-  const filtered = stores.filter(s =>
-    s.name.toLowerCase().includes(search.toLowerCase()) ||
-    (s.address && s.address.toLowerCase().includes(search.toLowerCase()))
-  )
+  const filtered = stores.filter(s => matchesSearch(search, s.name, s.address))
 
   const getManagerName = (id) => {
     const u = users.find(u => u.id === id)

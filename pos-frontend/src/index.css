@@ -2744,3 +2744,109 @@ input, textarea, [contenteditable], .data-table, .receipt-print {
   .refresh-btn-label { display: none; }
   .refresh-btn { padding: 7px; }
 }
+
+/* ═══════════════ PHONE TAB BAR ═══════════════
+   Users with five or fewer menu items get a bottom tab bar on phones in
+   place of the drawer sidebar. Dashboard only renders it at the phone
+   breakpoint, so no media query is needed for the bar itself. */
+:root { --tabbar-height: 58px; }
+
+.phone-tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 140;
+  display: flex;
+  height: calc(var(--tabbar-height) + var(--safe-bottom));
+  padding: 0 max(4px, var(--safe-right)) var(--safe-bottom) max(4px, var(--safe-left));
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.04);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.phone-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: none;
+  background: none;
+  font-family: inherit;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color var(--t), transform var(--t);
+}
+.phone-tab:active { transform: scale(0.94); }
+.phone-tab.active { color: var(--primary); }
+
+.phone-tab-label {
+  max-width: 100%;
+  padding: 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.phone-tab-avatar {
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--primary);
+  color: white;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* Content and floating bars clear the tab bar. */
+.dashboard-layout--tabbed .dashboard-main {
+  padding-bottom: calc(16px + var(--tabbar-height) + var(--safe-bottom));
+}
+body:has(.phone-tabbar) .pwa-update-bar {
+  bottom: calc(12px + var(--tabbar-height) + var(--safe-bottom));
+}
+
+/* Group tabs open their pages in a bottom sheet. */
+.sheet-menu { list-style: none; margin: 0; padding: 0; }
+.sheet-menu li + li { border-top: 1px solid var(--border); }
+.sheet-menu a,
+.sheet-menu button {
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+}
+.sheet-menu .active { color: var(--primary); font-weight: 600; }
+.sheet-menu-chevron { margin-left: auto; color: var(--text-muted); }
+
+/* Sign out sits at the start of the My settings footer. */
+.account-signout { margin-right: auto; color: var(--danger); }
+
+/* Phone header: the avatar alone opens My settings (which holds sign out),
+   and disappears when the tab bar already has a Settings tab. */
+@media (max-width: 768px) {
+  .nav-user-gear,
+  .nav-signout { display: none; }
+  .nav-user-btn { padding: 4px; }
+  .nav-user-btn--tabbed { display: none; }
+}

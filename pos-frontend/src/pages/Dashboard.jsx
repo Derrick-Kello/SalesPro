@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import Navbar from '../components/Navbar'
+import Navbar, { getInitials } from '../components/Navbar'
+import Modal from '../components/Modal'
+import AccountSettings from '../components/AccountSettings'
 import { usePermissions } from '../context/PermissionContext'
 import { ActiveTabContext } from '../hooks/useTabRefresh'
+import { useMediaQuery, PHONE_QUERY } from '../hooks/useMediaQuery'
 import Overview        from '../components/dashboard/Overview'
 import Products        from '../components/dashboard/Products'
 import ProductCategories from '../components/dashboard/ProductCategories'
@@ -113,6 +116,10 @@ const SIDEBAR = [
   { key: 'audit-logs', label: 'Audit Logs', icon: ShieldCheck, adminOnly: true },
 ]
 
+// A phone tab bar holds at most this many tabs. Users who can see more
+// sidebar items than this keep the drawer sidebar instead.
+const MAX_PHONE_TABS = 5
+
 const REPORT_MAP = {
   'report-payments':    'payments',
   'report-sales':       'sales-report',
@@ -180,6 +187,9 @@ export default function Dashboard() {
   const location = useLocation()
   const [expanded, setExpanded] = useState({ Products: true, Purchase: false, Sales: true, People: false, Reports: false, Expenses: false, Shipping: false, Salaries: false })
   const [visited, setVisited] = useState(() => new Set(['overview']))
+  const [sheetGroup, setSheetGroup] = useState(null)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const isPhone = useMediaQuery(PHONE_QUERY)
 
   // Notifications open a tab: directly while here, or via router state from another page.
   useEffect(() => {
@@ -217,81 +227,105 @@ export default function Dashboard() {
     return true
   }
 
+  const visibleChildrenOf = (item) => item.children.filter(c => !c.perm || can(c.perm))
+  const menuItems = SIDEBAR.filter(isVisible)
+
+  // Phones: a short menu becomes a bottom tab bar. The personal settings
+  // sheet joins it as its own tab when there is room; otherwise it stays
+  // behind the header avatar.
+  const useTabs = isPhone && menuItems.length <= MAX_PHONE_TABS
+  const accountInTabs = useTabs && menuItems.length < MAX_PHONE_TABS
+  // The app-wide Settings page may already hold a tab called "Settings".
+  const accountLabel = menuItems.some(i => i.key === 'settings') ? 'Account' : 'Settings'
+
+  function openPhoneTab(item) {
+    if (!item.children) return navigate(item.key)
+    const children = visibleChildrenOf(item)
+    if (children.length === 1 && !children[0].href) return navigate(children[0].key)
+    setSheetGroup(item)
+  }
+
+  const sheetChildren = sheetGroup ? visibleChildrenOf(sheetGroup) : []
+
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg)' }}>
-      <Navbar extra={
+      <Navbar accountInTabs={accountInTabs} extra={!useTabs &&
         <button className="btn btn-ghost btn-sm btn-icon nav-menu-btn" onClick={() => setSidebarOpen(o => !o)} aria-label="Toggle menu">
           <Menu size={18} strokeWidth={2} />
         </button>
       } />
-      <div className="dashboard-layout">
-        <div className={`sidebar-overlay${sidebarOpen ? ' mobile-open' : ''}`} onClick={() => setSidebarOpen(false)} />
+      <div className={`dashboard-layout${useTabs ? ' dashboard-layout--tabbed' : ''}`}>
+        {!useTabs && (
+          <>
+          <div className={`sidebar-overlay${sidebarOpen ? ' mobile-open' : ''}`} onClick={() => setSidebarOpen(false)} />
 
-        <aside className={`sidebar${sidebarOpen ? ' mobile-open' : ''}`}>
-          <div className="sidebar-section-label" style={{ marginTop: 4 }}>Menu</div>
-          <ul className="sidebar-menu">
-            {SIDEBAR.filter(isVisible).map(item => {
-              if (!item.children) {
+          <aside className={`sidebar${sidebarOpen ? ' mobile-open' : ''}`}>
+            <div className="sidebar-section-label" style={{ marginTop: 4 }}>Menu</div>
+            <ul className="sidebar-menu">
+              {menuItems.map(item => {
+                if (!item.children) {
+                  const Icon = item.icon
+                  return (
+                    <li key={item.key}>
+                      <a href="#" className={active === item.key ? 'active' : ''}
+                        onClick={e => { e.preventDefault(); navigate(item.key) }}>
+                        <Icon size={16} className="sidebar-icon" strokeWidth={active === item.key ? 2.2 : 1.8} />
+                        {item.label}
+                      </a>
+                    </li>
+                  )
+                }
+
+                // Group with children
                 const Icon = item.icon
+                const isOpen = expanded[item.label]
+                const visibleChildren = visibleChildrenOf(item)
+                const isChildActive = visibleChildren.some(c => c.key === active)
+
                 return (
-                  <li key={item.key}>
-                    <a href="#" className={active === item.key ? 'active' : ''}
-                      onClick={e => { e.preventDefault(); navigate(item.key) }}>
-                      <Icon size={16} className="sidebar-icon" strokeWidth={active === item.key ? 2.2 : 1.8} />
-                      {item.label}
+                  <li key={item.label}>
+                    <a href="#" className={`sidebar-group${isChildActive ? ' active' : ''}`}
+                      onClick={e => { e.preventDefault(); toggleGroup(item.label) }}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <Icon size={16} className="sidebar-icon" strokeWidth={1.8} />
+                        {item.label}
+                      </span>
+                      {isOpen ? <ChevronDown size={13} strokeWidth={2} /> : <ChevronRight size={13} strokeWidth={2} />}
                     </a>
-                  </li>
-                )
-              }
-
-              // Group with children
-              const Icon = item.icon
-              const isOpen = expanded[item.label]
-              const visibleChildren = item.children.filter(c => !c.perm || can(c.perm))
-              const isChildActive = visibleChildren.some(c => c.key === active)
-
-              return (
-                <li key={item.label}>
-                  <a href="#" className={`sidebar-group${isChildActive ? ' active' : ''}`}
-                    onClick={e => { e.preventDefault(); toggleGroup(item.label) }}
-                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <Icon size={16} className="sidebar-icon" strokeWidth={1.8} />
-                      {item.label}
-                    </span>
-                    {isOpen ? <ChevronDown size={13} strokeWidth={2} /> : <ChevronRight size={13} strokeWidth={2} />}
-                  </a>
-                  {isOpen && (
-                    <ul className="sidebar-submenu">
-                      {visibleChildren.map(child => {
-                        const CIcon = child.icon
-                        if (child.href) {
+                    {isOpen && (
+                      <ul className="sidebar-submenu">
+                        {visibleChildren.map(child => {
+                          const CIcon = child.icon
+                          if (child.href) {
+                            return (
+                              <li key={child.key}>
+                                <Link to={child.href} className="" onClick={() => setSidebarOpen(false)}>
+                                  <CIcon size={14} className="sidebar-icon" strokeWidth={1.8} />
+                                  {child.label}
+                                </Link>
+                              </li>
+                            )
+                          }
                           return (
                             <li key={child.key}>
-                              <Link to={child.href} className="" onClick={() => setSidebarOpen(false)}>
-                                <CIcon size={14} className="sidebar-icon" strokeWidth={1.8} />
+                              <a href="#" className={active === child.key ? 'active' : ''}
+                                onClick={e => { e.preventDefault(); navigate(child.key) }}>
+                                <CIcon size={14} className="sidebar-icon" strokeWidth={active === child.key ? 2.2 : 1.8} />
                                 {child.label}
-                              </Link>
+                              </a>
                             </li>
                           )
-                        }
-                        return (
-                          <li key={child.key}>
-                            <a href="#" className={active === child.key ? 'active' : ''}
-                              onClick={e => { e.preventDefault(); navigate(child.key) }}>
-                              <CIcon size={14} className="sidebar-icon" strokeWidth={active === child.key ? 2.2 : 1.8} />
-                              {child.label}
-                            </a>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        </aside>
+                        })}
+                      </ul>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </aside>
+          </>
+        )}
 
         <main className="dashboard-main">
           <ActiveTabContext.Provider value={active}>
@@ -299,6 +333,53 @@ export default function Dashboard() {
           </ActiveTabContext.Provider>
         </main>
       </div>
+
+      {useTabs && (
+        <nav className="phone-tabbar" aria-label="Main menu">
+          {menuItems.map(item => {
+            const Icon = item.icon
+            const isActive = item.children
+              ? visibleChildrenOf(item).some(c => c.key === active)
+              : item.key === active
+            return (
+              <button key={item.key ?? item.label} type="button"
+                className={`phone-tab${isActive ? ' active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => openPhoneTab(item)}>
+                <Icon size={21} strokeWidth={isActive ? 2.2 : 1.8} />
+                <span className="phone-tab-label">{item.label}</span>
+              </button>
+            )
+          })}
+          {accountInTabs && (
+            <button type="button" className="phone-tab" onClick={() => setAccountOpen(true)}>
+              <span className="phone-tab-avatar">{getInitials(user?.fullName)}</span>
+              <span className="phone-tab-label">{accountLabel}</span>
+            </button>
+          )}
+        </nav>
+      )}
+
+      {sheetGroup && (
+        <Modal title={sheetGroup.label} onClose={() => setSheetGroup(null)}>
+          <ul className="sheet-menu">
+            {sheetChildren.map(child => {
+              const CIcon = child.icon
+              const content = <><CIcon size={18} strokeWidth={1.9} />{child.label}<ChevronRight size={15} strokeWidth={2} className="sheet-menu-chevron" /></>
+              return (
+                <li key={child.key}>
+                  {child.href
+                    ? <Link to={child.href} onClick={() => setSheetGroup(null)}>{content}</Link>
+                    : <button type="button" className={active === child.key ? 'active' : ''}
+                        onClick={() => { setSheetGroup(null); navigate(child.key) }}>{content}</button>}
+                </li>
+              )
+            })}
+          </ul>
+        </Modal>
+      )}
+
+      {accountOpen && <AccountSettings onClose={() => setAccountOpen(false)} />}
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { useBranch } from '../../context/BranchContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { usePermissions } from '../../context/PermissionContext'
 import { OPEN_TAB_EVENT } from '../NotificationBell'
+import { useMediaQuery } from '../../hooks/useMediaQuery'
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
   PieChart, Pie, Cell,
@@ -28,19 +29,6 @@ const LINKS = {
 }
 
 const openTab = (tab) => window.dispatchEvent(new CustomEvent(OPEN_TAB_EVENT, { detail: tab }))
-
-function useMediaQuery(query) {
-  const [matches, setMatches] = useState(() => window.matchMedia?.(query).matches ?? false)
-  useEffect(() => {
-    const mql = window.matchMedia?.(query)
-    if (!mql) return
-    const onChange = (e) => setMatches(e.matches)
-    setMatches(mql.matches)
-    mql.addEventListener('change', onChange)
-    return () => mql.removeEventListener('change', onChange)
-  }, [query])
-  return matches
-}
 
 /** Click and keyboard props for a tile that opens another tab, or nothing if the user can't go there. */
 function linkProps(link, label) {

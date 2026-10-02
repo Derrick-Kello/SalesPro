@@ -6,7 +6,7 @@ const prisma = require("../prisma/client");
 const transactionOptions = require("../prisma/transactionOptions");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { invalidate } = require("../cache");
-const { resolveBranchId, resolveBranchWhere, getUserBranchIds } = require("../utils/branchScope");
+const { resolveBranchId, resolveBranchWhere, getUserBranchIds, isBranchAccessible } = require("../utils/branchScope");
 const { logAudit } = require("../utils/auditLogger");
 const paystack = require("../lib/paystack");
 const {
@@ -38,12 +38,24 @@ function resolveSaleLinePricing(item, product) {
 }
 
 /** Augment API JSON with paid/balance (amountPaid = cumulative toward invoice). */
-function augmentSaleJson(sale) {
+/**
+ * Adds paid-to-date and balance. Product cost and overhead are admin-only,
+ * so they are stripped for every other viewer.
+ */
+function augmentSaleJson(sale, viewer) {
   if (!sale) return sale;
   const paid = sale.payment ? roundMoney(sale.payment.amountPaid) : 0;
   const gt = roundMoney(sale.grandTotal);
   const balanceDue = Math.max(0, roundMoney(gt - paid));
-  return { ...sale, paidToDate: paid, balanceDue };
+  const out = { ...sale, paidToDate: paid, balanceDue };
+  if (viewer?.role !== "ADMIN" && Array.isArray(sale.saleItems)) {
+    out.saleItems = sale.saleItems.map((item) => {
+      if (!item.product) return item;
+      const { costPrice, costPriceExpenses, ...product } = item.product;
+      return { ...item, product };
+    });
+  }
+  return out;
 }
 
 /** Full sale payload as returned by checkout — shared by create and idempotent replay. */
@@ -128,7 +140,7 @@ router.get("/", async (req, res) => {
       },
       orderBy: { createdAt: "desc" },
     });
-    res.json(sales.map(augmentSaleJson));
+    res.json(sales.map((sale) => augmentSaleJson(sale, req.user)));
   } catch (err) {
     console.error("[GET /sales]", err.message);
     res.status(500).json({ error: "Could not fetch sales" });
@@ -149,15 +161,21 @@ router.get("/:id", async (req, res) => {
       },
     });
     if (!sale) return res.status(404).json({ error: "Sale not found" });
-    res.json(augmentSaleJson(sale));
+    res.json(augmentSaleJson(sale, req.user));
   } catch (err) {
     console.error("[GET /sales/:id]", err.message);
     res.status(500).json({ error: "Could not fetch sale" });
   }
 });
 
-// Additional payment toward a partial balance (admin only — e.g. record customer payoff)
-router.patch("/:id/payment", authorize("ADMIN"), async (req, res) => {
+/** Non-admins may only change sales from their own branches. */
+function canTouchSale(user, sale) {
+  return user.role === "ADMIN" || (sale.branchId != null && isBranchAccessible(user, sale.branchId));
+}
+
+// Additional payment toward a partial balance (e.g. record customer payoff).
+// Admins always; other roles need the "sales.record_payment" permission.
+router.patch("/:id/payment", checkPermission("sales.record_payment"), async (req, res) => {
   const id = parseInt(req.params.id, 10);
   const additional = parseFloat(req.body.additionalAmountPaid);
   if (Number.isNaN(id)) return res.status(400).json({ error: "Invalid sale id" });
@@ -171,6 +189,7 @@ router.patch("/:id/payment", authorize("ADMIN"), async (req, res) => {
       include: { payment: true },
     });
     if (!sale || !sale.payment) return res.status(404).json({ error: "Sale or payment not found" });
+    if (!canTouchSale(req.user, sale)) return res.status(403).json({ error: "This sale belongs to another branch" });
     if (sale.status !== "PARTIALLY_PAID") {
       return res.status(400).json({ error: "Additional payments apply only to partially paid sales with a remaining balance" });
     }
@@ -202,8 +221,15 @@ router.patch("/:id/payment", authorize("ADMIN"), async (req, res) => {
         payment: true,
       },
     });
-    res.json(augmentSaleJson(updated));
+    res.json(augmentSaleJson(updated, req.user));
     invalidate("overview-stats");
+    logAudit(req, {
+      action: "RECORD_SALE_PAYMENT",
+      entity: "Sale",
+      entityId: id,
+      details: { additionalAmountPaid: additional, amountPaid: newPaid, status: newStatus },
+      branchId: sale.branchId,
+    });
   } catch (err) {
     console.error("[PATCH /sales/:id/payment]", err.message);
     res.status(500).json({ error: "Could not update payment" });
@@ -248,7 +274,7 @@ router.post("/", async (req, res) => {
       });
       if (existing) {
         const sale = await fetchCompleteSale(existing.id);
-        return res.status(200).json({ ...augmentSaleJson(sale), duplicate: true });
+        return res.status(200).json({ ...augmentSaleJson(sale, req.user), duplicate: true });
       }
     }
     backdatedAt = resolveOfflineCreatedAt(offlineCreatedAt);
@@ -487,7 +513,7 @@ router.post("/", async (req, res) => {
 
     const completeSale = await fetchCompleteSale(sale.id);
 
-    res.status(201).json(augmentSaleJson(completeSale));
+    res.status(201).json(augmentSaleJson(completeSale, req.user));
     invalidate("overview-stats");
 
     logAudit(req, {
@@ -515,7 +541,7 @@ router.post("/", async (req, res) => {
       });
       if (existing) {
         const sale = await fetchCompleteSale(existing.id);
-        return res.status(200).json({ ...augmentSaleJson(sale), duplicate: true });
+        return res.status(200).json({ ...augmentSaleJson(sale, req.user), duplicate: true });
       }
     }
     console.error(err);
@@ -523,8 +549,9 @@ router.post("/", async (req, res) => {
   }
 });
 
-// Admin: correct sale date/time on record (does not change line prices or totals)
-router.patch("/:id", authorize("ADMIN"), async (req, res) => {
+// Correct sale date/time on record (does not change line prices or totals).
+// Admins always; other roles need the "sales.edit_date" permission.
+router.patch("/:id", checkPermission("sales.edit_date"), async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (!Number.isFinite(id) || id <= 0) {
     return res.status(400).json({ error: "Invalid sale id" });
@@ -550,6 +577,7 @@ router.patch("/:id", authorize("ADMIN"), async (req, res) => {
   try {
     const existing = await prisma.sale.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: "Sale not found" });
+    if (!canTouchSale(req.user, existing)) return res.status(403).json({ error: "This sale belongs to another branch" });
 
     await prisma.sale.update({ where: { id }, data: { createdAt } });
 
@@ -568,8 +596,15 @@ router.patch("/:id", authorize("ADMIN"), async (req, res) => {
         },
       },
     });
-    res.json(augmentSaleJson(updated));
+    res.json(augmentSaleJson(updated, req.user));
     invalidate("overview-stats");
+    logAudit(req, {
+      action: "EDIT_SALE_DATE",
+      entity: "Sale",
+      entityId: id,
+      details: { from: existing.createdAt.toISOString(), to: createdAt.toISOString() },
+      branchId: existing.branchId,
+    });
   } catch (err) {
     console.error("[PATCH /sales/:id]", err.message);
     res.status(500).json({ error: "Could not update sale" });

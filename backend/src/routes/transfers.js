@@ -60,6 +60,42 @@ function parseTransferLocations(body) {
   return { fromBr, fromWh, toBr, toWh, hasFromBr, hasFromWh, hasToBr, hasToWh };
 }
 
+const EARLIEST_TRANSFER_DATE = new Date("2000-01-01T00:00:00.000Z");
+// Clock drift between the browser and the server, not a way to post-date.
+const FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
+
+/**
+ * The date to record a transfer under. No `transferDate` means now. A date
+ * in the past is a backdated transfer and needs "transfers.backdate" (ADMIN
+ * always has it). Stock still moves immediately: inventory holds running
+ * totals, so the balances come out the same, and every report filters
+ * transfers by createdAt, so the transfer shows in the period it happened.
+ */
+async function resolveTransferDate(req) {
+  const raw = req.body?.transferDate;
+  if (raw == null || String(raw).trim() === "") return undefined;
+
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) {
+    throw new ClientTransferError({ message: "Invalid transfer date" });
+  }
+  if (date.getTime() > Date.now() + FUTURE_TOLERANCE_MS) {
+    throw new ClientTransferError({ message: "Transfer date cannot be in the future" });
+  }
+  if (date < EARLIEST_TRANSFER_DATE) {
+    throw new ClientTransferError({ message: "Transfer date is too far in the past" });
+  }
+
+  if (req.user.role !== "ADMIN") {
+    const { effectivePermsForUser } = require("./settings");
+    const perms = await effectivePermsForUser(req.user.id, req.user.role);
+    if (!perms["transfers.backdate"]) {
+      throw new ClientTransferError({ http: 403, message: "You do not have permission to backdate transfers" });
+    }
+  }
+  return date;
+}
+
 async function executeTransferInTransaction(
   tx,
   {
@@ -75,6 +111,7 @@ async function executeTransferInTransaction(
     hasToWh,
     note,
     transferredById,
+    createdAt,
   }
 ) {
   const pid = parseInt(productId, 10);
@@ -172,6 +209,7 @@ async function executeTransferInTransaction(
       toWarehouseId: hasToWh ? toWh : null,
       transferredById,
       note,
+      ...(createdAt ? { createdAt } : {}),
     },
     include: transferInclude,
   });
@@ -180,6 +218,7 @@ async function executeTransferInTransaction(
 router.post("/", checkPermission("transfers.create"), async (req, res) => {
   try {
     const locations = parseTransferLocations(req.body);
+    const createdAt = await resolveTransferDate(req);
     const transfer = await prisma.$transaction(
       async (tx) =>
         executeTransferInTransaction(tx, {
@@ -188,6 +227,7 @@ router.post("/", checkPermission("transfers.create"), async (req, res) => {
           ...locations,
           note: req.body.note || null,
           transferredById: req.user.id,
+          createdAt,
         }),
       transactionOptions
     );
@@ -205,6 +245,7 @@ router.post("/", checkPermission("transfers.create"), async (req, res) => {
         fromWarehouseId: transfer.fromWarehouseId,
         toBranchId: transfer.toBranchId,
         toWarehouseId: transfer.toWarehouseId,
+        ...(createdAt ? { backdatedTo: createdAt.toISOString() } : {}),
       },
       branchId: transfer.toBranchId || transfer.fromBranchId || null,
     });
@@ -226,6 +267,7 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
   try {
     const locations = parseTransferLocations(req.body);
     const note = req.body.note != null ? String(req.body.note).trim() || null : null;
+    const createdAt = await resolveTransferDate(req);
 
     const transfers = await prisma.$transaction(
       async (tx) => {
@@ -251,6 +293,7 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
               ...locations,
               note,
               transferredById: req.user.id,
+              createdAt,
             })
           );
         }
@@ -264,8 +307,15 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
     logAudit(req, {
       action: "BULK_TRANSFER",
       entity: "StockTransfer",
-      details: `Bulk transferred ${transfers.length} items from ${locations.fromBranchId || locations.fromWarehouseId} to ${locations.toBranchId || locations.toWarehouseId}`,
-      branchId: locations.toBranchId || locations.fromBranchId || null,
+      details: {
+        count: transfers.length,
+        fromBranchId: locations.fromBr,
+        fromWarehouseId: locations.fromWh,
+        toBranchId: locations.toBr,
+        toWarehouseId: locations.toWh,
+        ...(createdAt ? { backdatedTo: createdAt.toISOString() } : {}),
+      },
+      branchId: locations.toBr || locations.fromBr || null,
     });
   } catch (err) {
     if (err instanceof ClientTransferError) {

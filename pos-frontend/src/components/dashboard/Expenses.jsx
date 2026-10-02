@@ -6,6 +6,7 @@ import { SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
 import { Search, Eye, Pencil, Trash2 } from 'lucide-react'
 import { fmtDate } from '../../utils/dateFormat'
+import { matchesSearch } from '../../utils/search'
 
 const STATUS_BADGE = {
   PENDING:  'badge-warning',
@@ -71,9 +72,7 @@ export default function Expenses() {
   }
 
   const filtered = expenses.filter(e => {
-    const matchSearch = (e.title || '').toLowerCase().includes(search.toLowerCase()) ||
-      (e.category?.name || '').toLowerCase().includes(search.toLowerCase()) ||
-      (e.referenceNo || '').toLowerCase().includes(search.toLowerCase())
+    const matchSearch = matchesSearch(search, e.title, e.category?.name, e.referenceNo)
     const matchStatus = !statusFilter || e.status === statusFilter
     return matchSearch && matchStatus
   })

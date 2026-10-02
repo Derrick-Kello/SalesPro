@@ -7,6 +7,7 @@ const { authenticate, authorize, checkPermission } = require("../middleware/auth
 const { syncProductTags } = require("../utils/tagHelpers");
 const { assertUniqueProductName, variantProductName, parseVariantProductName } = require("../utils/productNames");
 const { logAudit } = require("../utils/auditLogger");
+const { searchConditions, contains } = require("../utils/search");
 
 function sanitizeBranchIds(branchIds) {
   if (!Array.isArray(branchIds)) return [];
@@ -89,21 +90,15 @@ router.get("/", async (req, res) => {
         parentId: { not: null },
       });
     }
-    if (search) {
-      conditions.push({
-        OR: [
-          { name: { contains: search, mode: "insensitive" } },
-          { variant: { contains: search, mode: "insensitive" } },
-          { barcode: { contains: search, mode: "insensitive" } },
-          { category: { contains: search, mode: "insensitive" } },
-          {
-            productTags: {
-              some: { tag: { name: { contains: search, mode: "insensitive" } } },
-            },
-          },
-        ],
-      });
-    }
+    conditions.push(
+      ...searchConditions(search, (word) => [
+        { name: contains(word) },
+        { variant: contains(word) },
+        { barcode: contains(word) },
+        { category: contains(word) },
+        { productTags: { some: { tag: { name: contains(word) } } } },
+      ]),
+    );
     if (category) conditions.push({ category: { equals: category, mode: "insensitive" } });
     if (branchId) {
       const bid = parseInt(branchId, 10);

@@ -36,6 +36,7 @@ model Branch {
   shippingRecords  ShippingRecord[]
   shippingExpenses ShippingExpense[]
   salaryEmployees  SalaryEmployee[]
+  customers        Customer[]
   createdBy       User?             @relation("BranchCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@map("branches")
@@ -280,10 +281,14 @@ model Customer {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   createdById  Int?
+  // Branch the customer was registered at. Older customers have none.
+  branchId     Int?
 
   sales Sale[]
   createdBy User? @relation("CustomerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  branch    Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
+  @@index([branchId])
   @@map("customers")
 }
 

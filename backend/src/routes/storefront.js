@@ -19,6 +19,7 @@ const {
   decrementTrackedTagQty,
 } = require("../utils/tagHelpers");
 const { invalidate } = require("../cache");
+const { searchConditions, contains } = require("../utils/search");
 
 const router = express.Router();
 
@@ -220,20 +221,14 @@ router.get("/branch/:slug/products", async (req, res) => {
       },
     ];
 
-    if (search) {
-      conditions.push({
-        OR: [
-          { name: { contains: search, mode: "insensitive" } },
-          { category: { contains: search, mode: "insensitive" } },
-          { description: { contains: search, mode: "insensitive" } },
-          {
-            productTags: {
-              some: { tag: { name: { contains: search, mode: "insensitive" } } },
-            },
-          },
-        ],
-      });
-    }
+    conditions.push(
+      ...searchConditions(search, (word) => [
+        { name: contains(word) },
+        { category: contains(word) },
+        { description: contains(word) },
+        { productTags: { some: { tag: { name: contains(word) } } } },
+      ]),
+    );
     if (category) {
       conditions.push({ category: { equals: category, mode: "insensitive" } });
     }
@@ -542,6 +537,7 @@ router.post("/branch/:slug/orders", async (req, res) => {
               phone: customer.phone || null,
               email: customer.email ? String(customer.email).toLowerCase() : null,
               address: customer.address || null,
+              branchId: branch.id,
             },
           });
         } catch (err) {

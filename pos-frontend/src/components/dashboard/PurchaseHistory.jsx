@@ -25,6 +25,7 @@ import {
 import { MoreVertical, Search } from 'lucide-react'
 import PurchaseEditForm, { lineFromReceipt } from '../purchase/PurchaseEditForm'
 import { fmtDateTime } from '../../utils/dateFormat'
+import { matchesSearch } from '../../utils/search'
 
 function closeActionsMenu(e) {
   e.target.closest('details')?.removeAttribute('open')
@@ -141,17 +142,17 @@ export default function PurchaseHistory() {
   }
 
   const filteredGroups = useMemo(() => {
-    const q = tableSearch.trim().toLowerCase()
+    const q = tableSearch.trim()
     if (!q) return groups
     return groups.filter((g) =>
-      [
+      matchesSearch(q, [
         g.motherName,
         g.destination?.name,
         g.destination?.branchName,
         destTypeLabel(g.destination),
         g.suppliers.join(' '),
         groupPaymentState(g),
-      ].some((v) => String(v ?? '').toLowerCase().includes(q))
+      ])
     )
   }, [groups, tableSearch])
 

@@ -3,9 +3,14 @@
 # SalesPro - One-Click Production Deploy & Database Sync Script
 # ==============================================================================
 # Usage:
-#   ./deploy.sh                          # Deploys with auto-generated message
+#   ./deploy.sh                          # Deploys with a Claude-written message (timestamp if Claude is unavailable)
 #   ./deploy.sh "Your commit message"    # Deploys with custom commit message
 #   ./deploy.sh --skip-build             # Skip local frontend build verification
+#   ./deploy.sh --no-ai                  # Skip Claude and use the timestamp message
+#
+# Env:
+#   DEPLOY_AI_TIMEOUT=90                 # Seconds to wait for Claude before falling back
+#   DEPLOY_AI_MODEL=haiku                # Model used for the commit message
 # ==============================================================================
 
 set -e
@@ -45,6 +50,7 @@ echo -e "${CYAN}====================================================${NC}"
 # Parse arguments
 COMMIT_MSG=""
 SKIP_BUILD=false
+USE_AI=true
 
 for arg in "$@"; do
   case $arg in
@@ -52,10 +58,15 @@ for arg in "$@"; do
       SKIP_BUILD=true
       shift
       ;;
+    --no-ai)
+      USE_AI=false
+      shift
+      ;;
     --help|-h)
       echo "Usage: ./deploy.sh [options] [\"commit message\"]"
       echo "Options:"
       echo "  --skip-build    Skip local npm run build verification"
+      echo "  --no-ai         Use the timestamp commit message instead of asking Claude"
       echo "  --help, -h      Show this help message"
       exit 0
       ;;
@@ -67,9 +78,73 @@ for arg in "$@"; do
   esac
 done
 
-if [ -z "$COMMIT_MSG" ]; then
-  COMMIT_MSG="Deploy updates: $(date '+%Y-%m-%d %H:%M:%S')"
-fi
+FALLBACK_MSG="Deploy updates: $(date '+%Y-%m-%d %H:%M:%S')"
+
+# Ask Claude Code for a commit message based on the staged diff.
+# Prints the message on success; prints nothing and returns non-zero on any failure
+# (CLI missing, not logged in, offline, timed out, or empty reply).
+generate_ai_commit_msg() {
+  command -v claude >/dev/null 2>&1 || return 1
+
+  local timeout_s="${DEPLOY_AI_TIMEOUT:-90}"
+  local model="${DEPLOY_AI_MODEL:-haiku}"
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  local out_file="$tmp_dir/msg" input_file="$tmp_dir/input"
+
+  {
+    cat <<'PROMPT'
+Write a git commit message for the staged changes below.
+
+Rules:
+- First line: imperative summary, at most 72 characters, no trailing period.
+- Then a blank line and 1 to 6 short "- " bullets on what changed and why, only if the change is non-trivial.
+- Describe behaviour, not file names, unless a file name is the point.
+- No em dashes, no emojis, no markdown headings, no code fences, no preamble.
+- Output only the commit message.
+
+Staged files:
+PROMPT
+    git diff --cached --stat
+    echo
+    echo "Staged diff (may be truncated):"
+    git diff --cached --no-color -U2 | head -c 60000
+  } >"$input_file"
+
+  claude -p \
+    --model "$model" \
+    --tools "" \
+    --strict-mcp-config \
+    --no-session-persistence \
+    --output-format text \
+    <"$input_file" >"$out_file" 2>/dev/null &
+  local pid=$!
+
+  local waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge "$timeout_s" ]; then
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      rm -rf "$tmp_dir"
+      return 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+
+  local rc=0
+  wait "$pid" || rc=$?
+
+  local msg=""
+  if [ "$rc" -eq 0 ]; then
+    # Drop stray code fences and leading/trailing blank lines.
+    msg="$(grep -v '^```' "$out_file" | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
+  fi
+  rm -rf "$tmp_dir"
+
+  [ -n "$msg" ] || return 1
+  printf '%s\n' "$msg"
+}
 
 # 1. Ensure we are in a Git repository
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -141,7 +216,25 @@ else
   git add deploy.sh 2>/dev/null || true
 
   # 7. Commit changes
-  log_info "Committing changes with message: \"${COMMIT_MSG}\"..."
+  if [ -z "$COMMIT_MSG" ] && [ "$USE_AI" = true ] && ! git diff --cached --quiet; then
+    log_info "Asking Claude for a commit message (up to ${DEPLOY_AI_TIMEOUT:-90}s)..."
+    set +e
+    AI_MSG="$(generate_ai_commit_msg)"
+    set -e
+    if [ -n "$AI_MSG" ]; then
+      COMMIT_MSG="$AI_MSG"
+      log_success "Claude wrote the commit message."
+    else
+      log_warn "Claude unavailable or timed out. Using the default message."
+    fi
+  fi
+  if [ -z "$COMMIT_MSG" ]; then
+    COMMIT_MSG="$FALLBACK_MSG"
+  fi
+
+  echo -e "\n${CYAN}Commit message:${NC}"
+  echo "$COMMIT_MSG"
+  echo ""
   git commit -m "$COMMIT_MSG"
   log_success "Committed changes."
 fi

@@ -7,6 +7,8 @@
  * live here so the reports stay identical instead of drifting apart.
  */
 
+import { matchesSearch } from '../../utils/search'
+
 export const pieces = (n) => `${Number(n) || 0} ${(Number(n) || 0) === 1 ? 'pc' : 'pcs'}`
 
 /** Sub-tab strip. A single tab is no choice at all, so nothing renders. */
@@ -139,17 +141,15 @@ export function filterSizeGroups(groups, search) {
   if (!q) return groups
   return groups.filter(
     (g) =>
-      g.product.toLowerCase().includes(q) ||
-      String(g.category ?? '').toLowerCase().includes(q) ||
+      matchesSearch(q, g.product, g.category) ||
       g.cells.some((c) => c.label.toLowerCase() === q),
   )
 }
 
-/** Substring match over the given accessors. */
+/** Every typed word must appear in one of the given accessors (see utils/search). */
 export function filterRows(rows, search, fields) {
-  const q = String(search ?? '').trim().toLowerCase()
-  if (!q) return rows
-  return rows.filter((row) => fields.some((fn) => String(fn(row) ?? '').toLowerCase().includes(q)))
+  if (!String(search ?? '').trim()) return rows
+  return rows.filter((row) => matchesSearch(search, fields.map((fn) => fn(row))))
 }
 
 export const TOTAL_ROW_STYLE = {

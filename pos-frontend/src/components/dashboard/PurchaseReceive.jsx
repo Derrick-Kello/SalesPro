@@ -9,6 +9,7 @@ import { PackagePlus, FileUp, ChevronDown } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { productDisplayName } from '../../utils/productDisplay'
 import { destPayload, destValue, parseDestValue } from '../../utils/purchaseDestination'
+import { matchesSearch } from '../../utils/search'
 
 function sheetRowsToBulkLines(rows) {
   const out = []
@@ -82,16 +83,13 @@ export default function PurchaseReceive() {
     [products]
   )
   const filteredProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase()
+    const q = productSearch.trim()
     if (!q) return activeProducts
-    return activeProducts.filter((p) => {
-      const name = productDisplayName(p).toLowerCase()
-      return (
-        name.includes(q) ||
-        String(p.id).includes(q) ||
-        (p.barcode && String(p.barcode).toLowerCase().includes(q))
-      )
-    })
+    return activeProducts.filter((p) =>
+      String(p.id) === q ||
+      (p.barcode && String(p.barcode).toLowerCase().includes(q.toLowerCase())) ||
+      matchesSearch(q, productDisplayName(p), p.name, p.category)
+    )
   }, [activeProducts, productSearch])
 
   const productSelectOptions = useMemo(() => {

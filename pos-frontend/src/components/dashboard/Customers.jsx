@@ -13,8 +13,9 @@ import { fmtDate } from '../../utils/dateFormat'
 import { useTableSelection } from '../../hooks/useTableSelection'
 import { TableBulkBar, TableNumberCell, TableSelectCell, TableSelectHeader } from '../table/TableColumns'
 import { bulkDeleteLoop } from '../../utils/bulkDelete'
-
-const EMPTY = { name: '', phone: '', email: '', address: '' }
+import { matchesSearch } from '../../utils/search'
+import { useBranch } from '../../context/BranchContext'
+import CustomerFields, { EMPTY_CUSTOMER, customerFormError, customerPayload, useCustomerBranches } from '../CustomerFields'
 
 export default function Customers() {
   const { fmt } = useCurrency()
@@ -24,12 +25,14 @@ export default function Customers() {
   const [search, setSearch]             = useState('')
   const [modal, setModal]               = useState(false)
   const [historyModal, setHistoryModal] = useState(false)
-  const [form, setForm]                 = useState(EMPTY)
+  const [form, setForm]                 = useState(EMPTY_CUSTOMER)
   const [editId, setEditId]             = useState(null)
   const [history, setHistory]           = useState(null)
   const [tableLoading, setTableLoading] = useState(true)
   const [saving, saveError, runSave, setSaveError] = useAsync()
   const [histLoading,, runHist] = useAsync()
+  const branchCtx = useBranch()
+  const { branches, defaultId: defaultBranchId } = useCustomerBranches(branchCtx?.selectedBranchId)
 
   async function load(silent) {
     if (!silent) setTableLoading(true)
@@ -39,9 +42,9 @@ export default function Customers() {
   useEffect(() => { load() }, [])
   useTabRefresh('customers', () => load(true))
 
-  function openAdd() { setForm(EMPTY); setEditId(null); setSaveError(''); setModal(true) }
+  function openAdd() { setForm({ ...EMPTY_CUSTOMER, branchId: defaultBranchId }); setEditId(null); setSaveError(''); setModal(true) }
   function openEdit(c) {
-    setForm({ name: c.name, phone: c.phone || '', email: c.email || '', address: c.address || '' })
+    setForm({ name: c.name, phone: c.phone || '', branchId: c.branchId ? String(c.branchId) : defaultBranchId, address: c.address || '' })
     setEditId(c.id); setSaveError(''); setModal(true)
   }
 
@@ -56,20 +59,17 @@ export default function Customers() {
   }
 
   async function save() {
-    if (!form.name) { setSaveError('Name is required'); return }
+    const missing = customerFormError(form)
+    if (missing) { setSaveError(missing); return }
     await runSave(async () => {
-      const payload = { ...form, phone: form.phone || null, email: form.email || null, address: form.address || null }
+      const payload = customerPayload(form)
       if (editId) await api.put(`/customers/${editId}`, payload)
       else await api.post('/customers', payload)
       setModal(false); load(true)
     })
   }
 
-  const filtered = customers.filter(c =>
-    c.name.toLowerCase().includes(search.toLowerCase()) ||
-    (c.phone && c.phone.includes(search)) ||
-    (c.email && c.email.toLowerCase().includes(search.toLowerCase()))
-  )
+  const filtered = customers.filter(c => matchesSearch(search, c.name, c.phone, c.email, c.branch?.name))
 
   const {
     selectedIds,
@@ -106,7 +106,7 @@ export default function Customers() {
       <div className="search-bar">
         <div style={{ position: 'relative', flex: 1 }}>
           <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-light)', pointerEvents: 'none' }} />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name, phone or email…" style={{ paddingLeft: 36 }} />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name, phone or branch…" style={{ paddingLeft: 36 }} />
         </div>
       </div>
 
@@ -131,7 +131,7 @@ export default function Customers() {
                 />
               )}
               <th style={{ width: 44, textAlign: 'center' }}>#</th>
-              <th>Name</th><th>Phone</th><th>Email</th><th>Loyalty Points</th><th>Actions</th>
+              <th>Name</th><th>Phone</th><th>Branch</th><th>Loyalty Points</th><th>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -148,7 +148,7 @@ export default function Customers() {
                 <TableNumberCell index={idx} />
                 <td style={{ fontWeight: 600 }}>{c.name}</td>
                 <td style={{ color: 'var(--text-muted)' }}>{c.phone || '—'}</td>
-                <td style={{ color: 'var(--text-muted)' }}>{c.email || '—'}</td>
+                <td style={{ color: 'var(--text-muted)' }}>{c.branch?.name || '—'}</td>
                 <td><span className="badge badge-info">{c.loyaltyPoints} pts</span></td>
                 <td>
                   <div className="action-group">
@@ -168,12 +168,7 @@ export default function Customers() {
       {modal && (
         <Modal title={editId ? 'Edit Customer' : 'Add Customer'} onClose={() => setModal(false)}
           footer={<><button className="btn btn-outline" onClick={() => setModal(false)} disabled={saving}>Cancel</button><SaveBtn loading={saving} onClick={save}>Save Customer</SaveBtn></>}>
-          <div className="form-group"><label>Full Name *</label><input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="Customer name" autoFocus /></div>
-          <div className="form-row">
-            <div className="form-group"><label>Phone</label><input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} placeholder="+1 234 567 8900" /></div>
-            <div className="form-group"><label>Email</label><input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="email@example.com" /></div>
-          </div>
-          <div className="form-group"><label>Address</label><input value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} placeholder="Street address" /></div>
+          <CustomerFields form={form} setForm={setForm} branches={branches} />
           {saveError && <div className="error-message">{saveError}</div>}
         </Modal>
       )}

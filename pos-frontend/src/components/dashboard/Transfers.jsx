@@ -9,11 +9,12 @@ import { Plus, ArrowRight, Trash2, Search, ChevronLeft } from 'lucide-react'
 import { usePermissions } from '../../context/PermissionContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { useAlert } from '../../context/AlertContext'
-import { fmtDateTime } from '../../utils/dateFormat'
+import { fmtDateTime, toDatetimeLocalValue } from '../../utils/dateFormat'
 import { productDisplayName } from '../../utils/productDisplay'
 import { useTableSelection } from '../../hooks/useTableSelection'
 import { TableBulkBar, TableNumberCell, TableSelectCell, TableSelectHeader } from '../table/TableColumns'
 import { bulkDeleteLoop } from '../../utils/bulkDelete'
+import { matchesSearch } from '../../utils/search'
 
 const EMPTY = {
   fromType: 'branch',
@@ -23,6 +24,8 @@ const EMPTY = {
   toBranchId: '',
   toWarehouseId: '',
   note: '',
+  backdate: false,
+  transferDate: '',
   lines: [],
 }
 
@@ -68,6 +71,7 @@ export default function Transfers() {
   const { fmt } = useCurrency()
   const { showError } = useAlert()
   const canDelete = can('transfers.delete')
+  const canBackdate = can('transfers.backdate')
   const [transfers, setTransfers]       = useState([])
   const [branches, setBranches]         = useState([])
   const [warehouses, setWarehouses]     = useState([])
@@ -92,16 +96,13 @@ export default function Transfers() {
   )
 
   const filteredProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase()
+    const q = productSearch.trim()
     if (!q) return activeProducts
-    return activeProducts.filter((p) => {
-      const name = productDisplayName(p).toLowerCase()
-      return (
-        name.includes(q) ||
-        String(p.id).includes(q) ||
-        (p.barcode && String(p.barcode).toLowerCase().includes(q))
-      )
-    })
+    return activeProducts.filter((p) =>
+      String(p.id) === q ||
+      (p.barcode && String(p.barcode).toLowerCase().includes(q.toLowerCase())) ||
+      matchesSearch(q, productDisplayName(p), p.name, p.category)
+    )
   }, [activeProducts, productSearch])
 
   const allFilteredSelected = useMemo(
@@ -246,6 +247,14 @@ export default function Transfers() {
       setSaveError('Choose two different warehouses'); return
     }
 
+    const backdated = canBackdate && form.backdate
+    if (backdated && !form.transferDate) {
+      setSaveError('Choose the date the transfer happened'); return
+    }
+    if (backdated && new Date(form.transferDate) > new Date()) {
+      setSaveError('The transfer date cannot be in the future'); return
+    }
+
     await runSave(async () => {
       const payload = {
         fromBranchId:    form.fromType === 'branch' ? parseInt(form.fromBranchId) : null,
@@ -254,6 +263,7 @@ export default function Transfers() {
         toWarehouseId:   form.toType === 'warehouse' ? parseInt(form.toWarehouseId) : null,
         note:            form.note || null,
         lines,
+        ...(backdated ? { transferDate: new Date(form.transferDate).toISOString() } : {}),
       }
 
       if (lines.length === 1) {
@@ -609,6 +619,34 @@ export default function Transfers() {
                 <label>Note</label>
                 <input value={form.note} onChange={e => f('note', e.target.value)} placeholder="Optional reason for transfer" />
               </div>
+
+              {canBackdate && (
+                <div className="form-group">
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={form.backdate}
+                      onChange={e => f('backdate', e.target.checked)}
+                      style={{ width: 'auto' }}
+                    />
+                    This transfer happened in the past
+                  </label>
+                  {form.backdate && (
+                    <>
+                      <input
+                        type="datetime-local"
+                        value={form.transferDate}
+                        onChange={e => f('transferDate', e.target.value)}
+                        max={toDatetimeLocalValue(new Date())}
+                        style={{ marginTop: 8 }}
+                      />
+                      <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 }}>
+                        Stock moves now. Reports and history show the transfer on this date.
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
             </>
           )}
 

@@ -18,14 +18,18 @@ const ROLE_LABELS = {
   CASHIER: 'Cashier',
 }
 
-function getInitials(fullName) {
+export function getInitials(fullName) {
   // Default params only apply to `undefined`, not `null` — null would crash on .split
   const s = fullName == null ? '' : String(fullName).trim()
   if (!s) return '?'
   return s.split(/\s+/).map((n) => n[0]).join('').toUpperCase().slice(0, 2) || '?'
 }
 
-export default function Navbar({ extra }) {
+/**
+ * `accountInTabs` means the dashboard's phone tab bar already has a Settings
+ * tab, so the avatar chip is hidden on phones to save header space.
+ */
+export default function Navbar({ extra, accountInTabs = false }) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const branchCtx = useBranch()
@@ -98,9 +102,9 @@ export default function Navbar({ extra }) {
 
         <button
           type="button"
-          className="nav-user nav-user-btn"
+          className={`nav-user nav-user-btn${accountInTabs ? ' nav-user-btn--tabbed' : ''}`}
           onClick={() => setSettingsOpen(true)}
-          title="My settings: password and app install"
+          title="My settings: password, app install and sign out"
           aria-label="Open my settings"
         >
           <div className="nav-avatar">{getInitials(user?.fullName)}</div>
@@ -108,7 +112,7 @@ export default function Navbar({ extra }) {
             <span className="nav-user-name">{user?.fullName}</span>
             <span className="nav-user-role">{ROLE_LABELS[user?.role] ?? user?.role}</span>
           </div>
-          <Settings size={15} strokeWidth={2} color="var(--text-muted)" />
+          <Settings size={15} strokeWidth={2} color="var(--text-muted)" className="nav-user-gear" />
         </button>
         {settingsOpen && <AccountSettings onClose={() => setSettingsOpen(false)} />}
 

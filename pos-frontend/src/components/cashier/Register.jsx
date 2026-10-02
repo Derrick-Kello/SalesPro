@@ -17,6 +17,8 @@ import { bumpQueueVersion } from '../../offline/queueEvents'
 import useOnlineStatus from '../../hooks/useOnlineStatus'
 import { playAddPing, isSoundMuted, setSoundMuted } from '../../utils/sound'
 import { WifiOff } from 'lucide-react'
+import { matchesSearch } from '../../utils/search'
+import CustomerFields, { EMPTY_CUSTOMER, customerFormError, customerPayload, useCustomerBranches } from '../CustomerFields'
 
 const STORE_NAME = 'SalesPro'
 
@@ -80,6 +82,7 @@ export default function Register() {
   const branchId = canSwitchBranch
     ? (selectedBranchId ?? (user?.role !== 'ADMIN' && (user?.branchIds?.length || 0) <= 1 ? (user?.branchId ?? null) : null))
     : (user?.branchId ?? null)
+  const { branches: customerBranches, defaultId: defaultCustomerBranchId } = useCustomerBranches(branchId)
   const [allProducts, setAllProducts] = useState([])
   const [products, setProducts]       = useState([])
   const [customers, setCustomers]     = useState([])
@@ -105,7 +108,7 @@ export default function Register() {
   const [amountPaid, setAmountPaid]     = useState('')
   const [payRef, setPayRef]             = useState('')
   const [checkoutError, setCheckoutError] = useState('')
-  const [newCust, setNewCust]           = useState({ name: '', phone: '', email: '' })
+  const [newCust, setNewCust]           = useState(EMPTY_CUSTOMER)
   const [barcodePreview, setBarcodePreview] = useState(null)
   const [processing, setProcessing]     = useState(false)
   const [paystackEnabled, setPaystackEnabled] = useState(false)
@@ -210,7 +213,6 @@ export default function Register() {
   const showPaystack = paystackEnabled && PAYSTACK_CURRENCIES.has(currency.code)
   const payMethodChoices = PAY_METHODS.filter((m) => m.key !== 'PAYSTACK' || showPaystack)
   const selectedCustomer = customers.find((c) => String(c.id) === String(customerId))
-  const selectedCustomerHasEmail = Boolean(selectedCustomer?.email?.trim())
 
   useEffect(() => {
     if (payMethod === 'PAYSTACK' && !showPaystack) setPayMethod('CASH')
@@ -286,16 +288,18 @@ export default function Register() {
           p.tags.some((t) => String(t.id) === String(posTagFilterId)),
       )
     }
-    if (search) {
-      const q = search.toLowerCase()
+    if (search.trim()) {
+      const q = search.trim()
       filtered = filtered.filter(
         (p) =>
-          productDisplayName(p).toLowerCase().includes(q) ||
-          (p.barcode && p.barcode.includes(search)) ||
-          (Array.isArray(p.tags) &&
-            p.tags.some(
-              (t) => t.name && String(t.name).toLowerCase().includes(q),
-            )),
+          (p.barcode && String(p.barcode).includes(q)) ||
+          matchesSearch(
+            q,
+            productDisplayName(p),
+            p.name,
+            p.category,
+            Array.isArray(p.tags) ? p.tags.map((t) => t.name) : null,
+          ),
       )
     }
     setProducts(filtered)
@@ -714,17 +718,14 @@ export default function Register() {
   }
 
   async function registerCustomer() {
-    if (!newCust.name.trim()) { showError('Name is required'); return }
+    const missing = customerFormError(newCust)
+    if (missing) { showError(missing); return }
     try {
-      const c = await api.post('/customers', {
-        name: newCust.name,
-        phone: newCust.phone || null,
-        email: newCust.email || null,
-      })
+      const c = await api.post('/customers', customerPayload(newCust))
       setCustomers(prev => [...prev, c])
       setCustomerId(String(c.id))
       setCustomerOpen(false)
-      setNewCust({ name: '', phone: '', email: '' })
+      setNewCust(EMPTY_CUSTOMER)
     } catch (err) { showError(err.message) }
   }
 
@@ -964,7 +965,10 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
             </select>
             <button
               className="btn btn-sm btn-outline"
-              onClick={() => setCustomerOpen(true)}
+              onClick={() => {
+                setNewCust({ ...EMPTY_CUSTOMER, branchId: defaultCustomerBranchId })
+                setCustomerOpen(true)
+              }}
               title="Register new customer"
             >
               <UserPlus size={13} strokeWidth={2} />
@@ -1340,9 +1344,6 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
           {payMethod === 'PAYSTACK' && (
             <p style={{ marginTop: 12, fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
               Shows a QR code the customer scans to open Paystack on their phone (card, bank, USSD, mobile money where available).
-              {!selectedCustomerHasEmail && (
-                <span> Add a customer with an email for best results, or a placeholder email is used.</span>
-              )}
             </p>
           )}
 
@@ -1458,18 +1459,7 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
             </>
           }
         >
-          <div className="form-group">
-            <label>Full Name *</label>
-            <input value={newCust.name} onChange={e => setNewCust(f => ({ ...f, name: e.target.value }))} placeholder="Customer name" autoFocus />
-          </div>
-          <div className="form-group">
-            <label>Phone</label>
-            <input value={newCust.phone} onChange={e => setNewCust(f => ({ ...f, phone: e.target.value }))} placeholder="+1 234 567 8900" />
-          </div>
-          <div className="form-group">
-            <label>Email</label>
-            <input type="email" value={newCust.email} onChange={e => setNewCust(f => ({ ...f, email: e.target.value }))} placeholder="customer@email.com" />
-          </div>
+          <CustomerFields form={newCust} setForm={setNewCust} branches={customerBranches} />
         </Modal>
       )}
       {/* ── Pick type (tag) for this line — exactly what the customer is buying ── */}

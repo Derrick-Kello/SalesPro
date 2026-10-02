@@ -14,6 +14,7 @@ import { useAlert } from '../../context/AlertContext'
 import { fmtDate } from '../../utils/dateFormat'
 import InstallGuide from '../InstallGuide'
 import PasswordInput from '../PasswordInput'
+import { matchesSearch } from '../../utils/search'
 
 const BUILT_IN_ROLES = ['ADMIN', 'MANAGER', 'CASHIER']
 const BUILT_IN_LABELS = { MANAGER: 'Manager', CASHIER: 'Cashier' }
@@ -339,12 +340,7 @@ export default function Settings() {
   const branchMap = Object.fromEntries(branches.map(b => [b.id, b.name]))
 
   const filteredUsers = users.filter(u => {
-    if (!search) return true
-    const q = search.toLowerCase()
-    return u.fullName.toLowerCase().includes(q) ||
-      u.username.toLowerCase().includes(q) ||
-      u.role.toLowerCase().includes(q) ||
-      (customRoles[u.role]?.name || '').toLowerCase().includes(q)
+    return matchesSearch(search, u.fullName, u.username, u.role, customRoles[u.role]?.name)
   })
 
   const allRoleOptions = [

@@ -4,32 +4,73 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { logAudit } = require("../utils/auditLogger");
+const { getUserBranchIds, isBranchAccessible } = require("../utils/branchScope");
+const { searchConditions, contains } = require("../utils/search");
 
 const router = express.Router();
 
 router.use(authenticate);
+
+const BRANCH_SELECT = { select: { id: true, name: true } };
+
+/**
+ * The branch a new or edited customer is linked to. Users with a single
+ * branch get it by default; everyone else has to pick one they can access.
+ * Returns { branchId } or { error, status }.
+ */
+function resolveCustomerBranch(req, raw, { required }) {
+  if (raw === undefined || raw === null || raw === "") {
+    if (!required) return { branchId: undefined };
+    const own = getUserBranchIds(req.user);
+    if (req.user.role !== "ADMIN" && own.length === 1) return { branchId: own[0] };
+    return { status: 400, error: "Choose the branch this customer belongs to" };
+  }
+  const branchId = parseInt(raw, 10);
+  if (Number.isNaN(branchId)) return { status: 400, error: "Invalid branch" };
+  if (!isBranchAccessible(req.user, branchId)) {
+    return { status: 403, error: "You cannot add customers to that branch" };
+  }
+  return { branchId };
+}
+
+const blankToNull = (v) => (typeof v === "string" && v.trim() === "" ? null : v);
 
 // Get all customers
 router.get("/", async (req, res) => {
   try {
     const { search } = req.query;
 
-    const where = {};
-    if (search) {
-      where.OR = [
-        { name: { contains: search, mode: "insensitive" } },
-        { phone: { contains: search, mode: "insensitive" } },
-        { email: { contains: search, mode: "insensitive" } },
-      ];
-    }
+    const searchAnd = searchConditions(search, (word) => [
+      { name: contains(word) },
+      { phone: contains(word) },
+      { email: contains(word) },
+      { branch: { name: contains(word) } },
+    ]);
 
     const customers = await prisma.customer.findMany({
-      where,
+      where: searchAnd.length ? { AND: searchAnd } : {},
+      include: { branch: BRANCH_SELECT },
       orderBy: { name: "asc" },
     });
     res.json(customers);
   } catch (err) {
     res.status(500).json({ error: "Could not fetch customers" });
+  }
+});
+
+// Branches the signed-in user can link a customer to. /branches is closed to
+// cashiers, so the customer forms read this instead.
+router.get("/branches", async (req, res) => {
+  try {
+    const where = { isActive: true };
+    if (req.user.role !== "ADMIN") {
+      const own = getUserBranchIds(req.user);
+      where.id = { in: own.length ? own : [-1] };
+    }
+    const branches = await prisma.branch.findMany({ where, ...BRANCH_SELECT, orderBy: { name: "asc" } });
+    res.json(branches);
+  } catch (err) {
+    res.status(500).json({ error: "Could not fetch branches" });
   }
 });
 
@@ -39,6 +80,7 @@ router.get("/:id", async (req, res) => {
     const customer = await prisma.customer.findUnique({
       where: { id: parseInt(req.params.id) },
       include: {
+        branch: BRANCH_SELECT,
         sales: {
           include: { payment: true, saleItems: { include: { product: true } } },
           orderBy: { createdAt: "desc" },
@@ -54,27 +96,40 @@ router.get("/:id", async (req, res) => {
 });
 
 // Register a new customer
+// Email is no longer collected by the POS, but is still accepted for callers that send it.
 router.post("/", checkPermission("customers.create"), async (req, res) => {
   const { name, phone, email, address } = req.body;
 
-  if (!name) {
+  if (!name || !String(name).trim()) {
     return res.status(400).json({ error: "Customer name is required" });
   }
 
+  const branch = resolveCustomerBranch(req, req.body.branchId, { required: true });
+  if (branch.error) return res.status(branch.status).json({ error: branch.error });
+
   try {
     const customer = await prisma.customer.create({
-      data: { name, phone, email, address, createdById: req.user.id },
+      data: {
+        name: String(name).trim(),
+        phone: blankToNull(phone),
+        email: blankToNull(email),
+        address: blankToNull(address),
+        branchId: branch.branchId,
+        createdById: req.user.id,
+      },
+      include: { branch: BRANCH_SELECT },
     });
     logAudit(req, {
       action: "CREATE_CUSTOMER",
       entity: "Customer",
       entityId: customer.id,
-      details: { name: customer.name, phone: customer.phone, email: customer.email },
+      details: { name: customer.name, phone: customer.phone, branch: customer.branch?.name },
+      branchId: customer.branchId,
     });
     res.status(201).json(customer);
   } catch (err) {
     if (err.code === "P2002") {
-      return res.status(409).json({ error: "A customer with that phone or email already exists" });
+      return res.status(409).json({ error: "A customer with that phone already exists" });
     }
     res.status(500).json({ error: "Could not register customer" });
   }
@@ -85,19 +140,33 @@ router.put("/:id", checkPermission("customers.edit"), async (req, res) => {
   const { name, phone, email, address } = req.body;
   const id = parseInt(req.params.id);
 
+  const branch = resolveCustomerBranch(req, req.body.branchId, { required: false });
+  if (branch.error) return res.status(branch.status).json({ error: branch.error });
+
   try {
     const customer = await prisma.customer.update({
       where: { id },
-      data: { name, phone, email, address },
+      data: {
+        name,
+        phone: blankToNull(phone),
+        email: blankToNull(email),
+        address: blankToNull(address),
+        branchId: branch.branchId,
+      },
+      include: { branch: BRANCH_SELECT },
     });
     logAudit(req, {
       action: "UPDATE_CUSTOMER",
       entity: "Customer",
       entityId: id,
-      details: { name: customer.name, phone: customer.phone, email: customer.email },
+      details: { name: customer.name, phone: customer.phone, branch: customer.branch?.name },
+      branchId: customer.branchId,
     });
     res.json(customer);
   } catch (err) {
+    if (err.code === "P2002") {
+      return res.status(409).json({ error: "A customer with that phone already exists" });
+    }
     res.status(500).json({ error: "Could not update customer" });
   }
 });

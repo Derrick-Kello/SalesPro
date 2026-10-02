@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { KeyRound, Download, Check } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { KeyRound, Download, Check, LogOut } from 'lucide-react'
 import Modal from './Modal'
 import PasswordInput from './PasswordInput'
 import InstallGuide from './InstallGuide'
@@ -15,15 +16,26 @@ const TABS = [
 const EMPTY = { currentPassword: '', newPassword: '', confirmPassword: '' }
 
 /**
- * Personal settings every signed-in user can reach from the navbar,
- * whatever their role: change their own password and see how to install
- * the app on their device.
+ * Personal settings every signed-in user can reach from the navbar avatar
+ * (or the phone tab bar), whatever their role: change their own password,
+ * see how to install the app, and sign out. On phones the header has no
+ * sign-out button, so this sheet is where it lives.
  */
 export default function AccountSettings({ onClose }) {
   const [tab, setTab] = useState('password')
+  const { logout } = useAuth()
+  const navigate = useNavigate()
+
+  function handleLogout() { logout(); navigate('/login') }
+
+  const footer = (
+    <button type="button" className="btn btn-ghost account-signout" onClick={handleLogout}>
+      <LogOut size={15} strokeWidth={2.2} /> Sign out
+    </button>
+  )
 
   return (
-    <Modal title="My settings" onClose={onClose} size="lg">
+    <Modal title="My settings" onClose={onClose} size="lg" footer={footer}>
       <div style={{ display: 'flex', gap: 4, borderBottom: '1.5px solid var(--border)', marginBottom: 20, flexWrap: 'wrap' }}>
         {TABS.map(({ key, label, icon: Icon }) => (
           <button
