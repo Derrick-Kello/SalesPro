@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import Navbar, { getInitials, ROLE_LABELS } from '../components/Navbar'
 import Modal from '../components/Modal'
 import AccountSettings from '../components/AccountSettings'
@@ -35,7 +35,7 @@ import {
   Receipt, BarChart3, UserCog, Menu, ChevronDown, ChevronRight,
   Truck, DollarSign, PlusCircle, Tag, FileText, TrendingUp,
   AlertTriangle, Warehouse, List, Printer, GitBranch, ArrowRightLeft,
-  ShoppingCart, Settings as SettingsIcon, ClipboardList, History, PackagePlus,
+  ShoppingCart, Settings as SettingsIcon, LogOut, ClipboardList, History, PackagePlus,
   Layers, ShieldCheck, PieChart, Wallet, CalendarCheck, Banknote,
 } from 'lucide-react'
 
@@ -181,7 +181,8 @@ function KeepAlive({ active, visited }) {
 
 export default function Dashboard() {
   const { can } = usePermissions()
-  const { user } = useAuth()
+  const { user, logout } = useAuth()
+  const routerNavigate = useNavigate()
   const [active, setActive] = useState('overview')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const location = useLocation()
@@ -189,6 +190,8 @@ export default function Dashboard() {
   const [visited, setVisited] = useState(() => new Set(['overview']))
   const [sheetGroup, setSheetGroup] = useState(null)
   const [accountOpen, setAccountOpen] = useState(false)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const accountMenuRef = useRef(null)
   const isPhone = useMediaQuery(PHONE_QUERY)
 
   // Notifications open a tab: directly while here, or via router state from another page.
@@ -199,6 +202,19 @@ export default function Dashboard() {
     return () => window.removeEventListener(OPEN_TAB_EVENT, onOpen)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (!accountMenuOpen) return
+    const onDown = (e) => { if (!accountMenuRef.current?.contains(e.target)) setAccountMenuOpen(false) }
+    const onKey = (e) => { if (e.key === 'Escape') setAccountMenuOpen(false) }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey) }
+  }, [accountMenuOpen])
+
+  useEffect(() => { if (!sidebarOpen) setAccountMenuOpen(false) }, [sidebarOpen])
+
+  function handleLogout() { logout(); routerNavigate('/login') }
 
   function openTab(key) {
     const group = SIDEBAR.find((g) => g.children?.some((c) => c.key === key))
@@ -325,17 +341,35 @@ export default function Dashboard() {
               })}
             </ul>
 
-            {/* On phones the drawer holds the account; the header avatar only identifies. */}
+            {/* On phones the drawer holds the account; the header avatar only identifies.
+                Tapping it opens a small menu with My settings and a quick sign out. */}
             {isPhone && (
-              <button type="button" className="sidebar-account"
-                onClick={() => { setSidebarOpen(false); setAccountOpen(true) }}>
-                <span className="nav-avatar">{getInitials(user?.fullName)}</span>
-                <span className="sidebar-account-info">
-                  <span className="sidebar-account-name">{user?.fullName}</span>
-                  <span className="sidebar-account-role">{ROLE_LABELS[user?.role] ?? user?.role}</span>
-                </span>
-                <SettingsIcon size={17} strokeWidth={2} className="sidebar-account-gear" />
-              </button>
+              <div className="sidebar-account-wrap" ref={accountMenuRef}>
+                {accountMenuOpen && (
+                  <div className="sidebar-account-menu" role="menu">
+                    <button type="button" role="menuitem"
+                      onClick={() => { setAccountMenuOpen(false); setSidebarOpen(false); setAccountOpen(true) }}>
+                      <SettingsIcon size={17} strokeWidth={2} />
+                      My settings
+                    </button>
+                    <button type="button" role="menuitem" className="danger" onClick={handleLogout}>
+                      <LogOut size={17} strokeWidth={2} />
+                      Sign out
+                    </button>
+                  </div>
+                )}
+                <button type="button" className="sidebar-account"
+                  aria-haspopup="menu" aria-expanded={accountMenuOpen}
+                  onClick={() => setAccountMenuOpen(o => !o)}>
+                  <span className="nav-avatar">{getInitials(user?.fullName)}</span>
+                  <span className="sidebar-account-info">
+                    <span className="sidebar-account-name">{user?.fullName}</span>
+                    <span className="sidebar-account-role">{ROLE_LABELS[user?.role] ?? user?.role}</span>
+                  </span>
+                  <ChevronDown size={16} strokeWidth={2.2}
+                    className={`sidebar-account-chevron${accountMenuOpen ? ' open' : ''}`} />
+                </button>
+              </div>
             )}
           </aside>
           </>

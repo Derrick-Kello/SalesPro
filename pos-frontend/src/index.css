@@ -2169,6 +2169,9 @@ body {
     height: calc(100vh - var(--navbar-height) - var(--safe-top));
     padding-bottom: var(--safe-bottom);
   }
+  /* The dimming overlay starts under the header too, or it greys out the
+     lower part of the header on notched phones. */
+  .sidebar-overlay { top: calc(var(--navbar-height) + var(--safe-top)); }
   @supports (height: 100dvh) {
     .sidebar { height: calc(100dvh - var(--navbar-height) - var(--safe-top)); }
   }
@@ -2894,9 +2897,10 @@ body:has(.phone-tabbar) .pwa-update-bar {
 .conn-status { display: inline-flex; align-items: center; gap: 6px; }
 .nav-user-static { padding: 2px; cursor: default; }
 
-/* Account row at the foot of the phone drawer. */
+/* Account row at the foot of the phone drawer, with a menu that opens upward. */
+.sidebar-account-wrap { position: relative; margin-top: auto; }
 .sidebar-account {
-  margin-top: auto;
+  width: calc(100% - 20px);
   margin-inline: 10px;
   display: flex;
   align-items: center;
@@ -2913,7 +2917,45 @@ body:has(.phone-tabbar) .pwa-update-bar {
 .sidebar-account-info { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
 .sidebar-account-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-account-role { font-size: 12px; color: var(--text-muted); }
-.sidebar-account-gear { color: var(--text-muted); flex-shrink: 0; }
+.sidebar-account-chevron { color: var(--text-muted); flex-shrink: 0; transform: rotate(180deg); transition: transform var(--t); }
+.sidebar-account-chevron.open { transform: rotate(0deg); }
+
+.sidebar-account-menu {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: calc(100% + 6px);
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  animation: account-menu-in 140ms ease-out;
+}
+.sidebar-account-menu button {
+  width: 100%;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar-account-menu button:hover,
+.sidebar-account-menu button:active { background: var(--surface2); }
+.sidebar-account-menu button.danger { color: var(--danger); }
+@keyframes account-menu-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
 
 /* Shared choice list (currency picker). */
 .choice-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
