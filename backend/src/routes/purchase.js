@@ -263,6 +263,7 @@ async function executeReceive(tx, dest, productId, quantity, supplierTrim, note,
       supplier: supplierTrim,
       note: note && String(note).trim() ? String(note).trim() : null,
       receivedById: userId,
+      batchId: tagRef?.batchId ?? null,
     },
     include: RECEIPT_INCLUDE,
   });
@@ -354,7 +355,10 @@ router.post(
 );
 
 /**
- * Bulk receive (same validations; supplier required on every line).
+ * Bulk receive: every line is checked first, then all of them are recorded in
+ * one transaction as a single stock receipt (one batch). If any line is wrong
+ * nothing is saved and `errors` says which lines to fix, so a retry never
+ * leaves half a purchase behind.
  * Body: { warehouseId | branchId, lines: [{ productId?, barcode?, quantity, supplier, note? }] }
  */
 router.post(
@@ -370,8 +374,8 @@ router.post(
     const dest = await destinationOr403(req, res, { warehouseId, branchId });
     if (!dest) return;
 
-    const success = [];
     const errors = [];
+    const valid = [];
 
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i];
@@ -382,83 +386,110 @@ router.post(
         continue;
       }
 
-      const qtyRaw = raw?.quantity;
-      const qty = parseInt(qtyRaw, 10);
+      const qty = parseInt(raw?.quantity, 10);
       if (!Number.isFinite(qty) || qty <= 0) {
         errors.push({ line: lineNum, error: "quantity must be a positive integer" });
         continue;
       }
 
       let pid = parseId(raw?.productId) ?? parseId(raw?.product_id);
+      const bc = raw?.barcode != null && raw.barcode !== "" ? String(raw.barcode).trim() : null;
 
-      const bc =
-        raw?.barcode != null && raw.barcode !== ""
-          ? String(raw.barcode).trim()
-          : null;
-
-      try {
-        if (!pid) {
-          if (!bc) {
-            errors.push({
-              line: lineNum,
-              error: "Provide productId or barcode",
-            });
-            continue;
-          }
-          const byBc = await prisma.product.findUnique({ where: { barcode: bc } });
-          if (!byBc) {
-            errors.push({ line: lineNum, error: `Unknown barcode "${bc}"` });
-            continue;
-          }
-          pid = byBc.id;
+      let product = null;
+      if (pid) {
+        product = await prisma.product.findUnique({ where: { id: pid } });
+        if (!product) {
+          errors.push({ line: lineNum, error: "Product not found" });
+          continue;
         }
-
-        const result = await prisma.$transaction(
-          (tx) =>
-            executeReceive(
-              tx,
-              dest,
-              pid,
-              qty,
-              supplierTrim,
-              raw?.note,
-              req.user.id,
-              {
-                tagId: raw?.tagId ?? raw?.tag_id,
-                tagName: raw?.tagName ?? raw?.tag_name ?? raw?.tag,
-                isPaid: Boolean(raw?.isPaid),
-                paymentStatus: raw?.paymentStatus,
-              }
-            ),
-          transactionOptions
-        );
-        success.push({ line: lineNum, receiptId: result.receipt.id, productId: pid });
-      } catch (err) {
-        errors.push({
-          line: lineNum,
-          error: err.message === "Product is inactive" ? err.message : err.message || "Failed",
-        });
+      } else {
+        if (!bc) {
+          errors.push({ line: lineNum, error: "Provide productId or barcode" });
+          continue;
+        }
+        product = await prisma.product.findUnique({ where: { barcode: bc } });
+        if (!product) {
+          errors.push({ line: lineNum, error: `Unknown barcode "${bc}"` });
+          continue;
+        }
+        pid = product.id;
       }
+      if (!product.isActive) {
+        errors.push({ line: lineNum, error: "Product is inactive" });
+        continue;
+      }
+
+      valid.push({ lineNum, raw, pid, qty, supplierTrim });
     }
 
-    if (success.length) {
-      auditReceipt(req, dest, {
-        entityId: success.map((s) => s.receiptId).join(","),
-        details: {
-          createdCount: success.length,
-          failedCount: errors.length,
-          quantity: lines.reduce((sum, l) => sum + (parseInt(l?.quantity, 10) || 0), 0),
-        },
+    if (errors.length) {
+      return res.json({
+        warehouseId: dest.warehouseId,
+        branchId: dest.branchId,
+        createdCount: 0,
+        failedCount: errors.length,
+        success: [],
+        errors,
       });
     }
+
+    let batchId = null;
+    let success = [];
+    try {
+      success = await prisma.$transaction(async (tx) => {
+        // A single line needs no batch; it already is one receipt.
+        if (valid.length > 1) {
+          const batch = await tx.stockReceiptBatch.create({ data: { receivedById: req.user.id } });
+          batchId = batch.id;
+        }
+        const out = [];
+        for (const { lineNum, raw, pid, qty, supplierTrim } of valid) {
+          try {
+            const result = await executeReceive(tx, dest, pid, qty, supplierTrim, raw?.note, req.user.id, {
+              tagId: raw?.tagId ?? raw?.tag_id,
+              tagName: raw?.tagName ?? raw?.tag_name ?? raw?.tag,
+              isPaid: Boolean(raw?.isPaid),
+              paymentStatus: raw?.paymentStatus,
+              batchId,
+            });
+            out.push({ line: lineNum, receiptId: result.receipt.id, productId: pid });
+          } catch (err) {
+            err.line = lineNum;
+            throw err;
+          }
+        }
+        return out;
+      }, transactionOptions);
+    } catch (err) {
+      console.error("[POST /purchase/warehouse-receipts/bulk]", err);
+      const message = err.status && err.status < 500 ? err.message : "Could not record this purchase";
+      return res.json({
+        warehouseId: dest.warehouseId,
+        branchId: dest.branchId,
+        createdCount: 0,
+        failedCount: 1,
+        success: [],
+        errors: [{ line: err.line ?? 0, error: message }],
+      });
+    }
+
+    auditReceipt(req, dest, {
+      entityId: success.map((s) => s.receiptId).join(","),
+      details: {
+        batchId,
+        createdCount: success.length,
+        quantity: valid.reduce((sum, l) => sum + l.qty, 0),
+      },
+    });
 
     res.json({
       warehouseId: dest.warehouseId,
       branchId: dest.branchId,
+      batchId,
       createdCount: success.length,
-      failedCount: errors.length,
+      failedCount: 0,
       success,
-      errors,
+      errors: [],
     });
   }
 );
@@ -501,6 +532,7 @@ router.get("/warehouse-receipts", checkPermission("purchases.view"), async (req,
     const warehouseIdParam = parseId(req.query.warehouseId);
     const branchIdParam = parseId(req.query.branchId);
     const productIdParam = parseId(req.query.productId);
+    const batchIdParam = parseId(req.query.batchId);
     const { startDate, endDate } = req.query;
 
     const andClauses = [];
@@ -517,6 +549,7 @@ router.get("/warehouse-receipts", checkPermission("purchases.view"), async (req,
     if (warehouseIdParam) andClauses.push({ warehouseId: warehouseIdParam });
     if (branchIdParam) andClauses.push({ branchId: branchIdParam });
     if (productIdParam) andClauses.push({ productId: productIdParam });
+    if (batchIdParam) andClauses.push({ batchId: batchIdParam });
 
     // Scope to what the caller may see: their branches, plus shared warehouses that belong to
     // no branch. resolveWarehouseScope owns this rule, so it stays the same here, on the

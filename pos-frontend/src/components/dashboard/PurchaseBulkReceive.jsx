@@ -32,8 +32,9 @@ function lineProblem(line) {
  * Receive several products into one destination in a single save. Pick the
  * products from the list, set quantity, supplier, payment status and note per
  * line (or fill them down from the defaults), then record them all at once.
- * Lines that fail stay in the table with the reason so they can be fixed and
- * sent again.
+ * The save is one stock receipt: if any line is rejected nothing is recorded,
+ * and the table keeps every line with the reason so it can be fixed and sent
+ * again.
  */
 export default function PurchaseBulkReceive({
   products,
@@ -161,19 +162,21 @@ export default function PurchaseBulkReceive({
 
       // The API numbers lines from 1 in the order they were sent
       const failed = new Map((res.errors || []).map((e) => [e.line, e.error || 'Failed']))
-      const savedPieces = sent.reduce(
-        (sum, l, i) => sum + (failed.has(i + 1) ? 0 : parseInt(l.quantity, 10)),
-        0
-      )
+      const savedPieces = res.createdCount
+        ? sent.reduce((sum, l) => sum + parseInt(l.quantity, 10), 0)
+        : 0
+      // The whole receipt is saved or none of it is, so a failure keeps every line
       setLines(
-        sent
-          .map((l, i) => (failed.has(i + 1) ? { ...l, error: failed.get(i + 1) } : null))
-          .filter(Boolean)
+        res.createdCount
+          ? []
+          : sent.map((l, i) => ({ ...l, error: failed.get(i + 1) || '' }))
       )
       setShowErrors(false)
       setResult({
-        createdCount: res.createdCount ?? sent.length - failed.size,
+        createdCount: res.createdCount || 0,
+        batchId: res.batchId,
         failedCount: failed.size,
+        generalError: failed.get(0),
         pieces: savedPieces,
       })
       if (res.createdCount) await onSaved?.()
@@ -184,7 +187,8 @@ export default function PurchaseBulkReceive({
     <div className="card bulk-receipt" style={{ padding: 22, borderRadius: 12, marginBottom: 22 }}>
       <h3 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 700 }}>Several items</h3>
       <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: '0 0 16px', lineHeight: 1.45 }}>
-        Tick the products that arrived, fill in each line, then record them all in one go.
+        Tick the products that arrived, fill in each line, then record them all as one stock
+        receipt.
         Supplier, payment status and note below are used for every product you add, and you
         can still change any line.
       </p>
@@ -400,10 +404,16 @@ export default function PurchaseBulkReceive({
             fontSize: 13,
           }}
         >
-          Recorded <strong>{result.createdCount}</strong> receipt(s), <strong>{result.pieces}</strong>{' '}
-          units to {destinationWord} stock.
-          {result.failedCount > 0 && (
-            <> <strong>{result.failedCount}</strong> line(s) failed and are still in the table with the reason.</>
+          {result.createdCount > 0 ? (
+            <>
+              Recorded {result.batchId ? <>stock receipt <strong>#{result.batchId}</strong> with </> : ''}
+              <strong>{result.createdCount}</strong> item(s), <strong>{result.pieces}</strong> units to{' '}
+              {destinationWord} stock.
+            </>
+          ) : (
+            <>
+              Nothing was saved. {result.generalError || `Fix the ${result.failedCount} line(s) marked in red and record again.`}
+            </>
           )}
         </div>
       )}
@@ -412,7 +422,7 @@ export default function PurchaseBulkReceive({
         <SaveBtn type="button" loading={saving} onClick={() => void submit()} disabled={saving || !lines.length}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <PackagePlus size={17} strokeWidth={2} />
-            {lines.length ? `Record ${lines.length} receipt(s)` : 'Record receipts'}
+            {lines.length ? `Record receipt (${lines.length} item${lines.length === 1 ? '' : 's'})` : 'Record receipt'}
           </span>
         </SaveBtn>
         {lines.length > 0 && (

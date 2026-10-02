@@ -96,12 +96,15 @@ export default function PurchaseHistory() {
 
   const groupsMap = new Map()
   for (const r of rows) {
-    const key = buildMotherGroupKey(r)
+    // Lines saved together (bulk form or spreadsheet) form one stock receipt.
+    const key = r.batchId ? `batch::${r.batchId}` : buildMotherGroupKey(r)
     const motherName = getMotherVariantName(r?.product?.name)
     if (!groupsMap.has(key)) {
       groupsMap.set(key, {
         key,
+        batchId: r.batchId || null,
         motherName,
+        motherSet: new Set(),
         destination: receiptDestination(r),
         latestAt: r.createdAt,
         qty: 0,
@@ -119,6 +122,7 @@ export default function PurchaseHistory() {
     g.receiptIds.push(r.id)
     g.totalCount += 1
     g.rows.push(r)
+    g.motherSet.add(motherName)
     if (r.isPaid) g.paidCount += 1
     if (r.supplier) g.supplierSet.add(r.supplier)
     if (r.createdAt && (!g.latestAt || new Date(r.createdAt) > new Date(g.latestAt))) g.latestAt = r.createdAt
@@ -126,7 +130,7 @@ export default function PurchaseHistory() {
   const groups = useMemo(
     () =>
       [...groupsMap.values()]
-        .map((g) => ({ ...g, suppliers: [...g.supplierSet] }))
+        .map((g) => ({ ...g, suppliers: [...g.supplierSet], mothers: [...g.motherSet] }))
         .sort((a, b) => new Date(b.latestAt || 0) - new Date(a.latestAt || 0)),
     [rows]
   )
@@ -146,7 +150,8 @@ export default function PurchaseHistory() {
     if (!q) return groups
     return groups.filter((g) =>
       matchesSearch(q, [
-        g.motherName,
+        g.mothers.join(' '),
+        g.batchId ? `receipt ${g.batchId}` : '',
         g.destination?.name,
         g.destination?.branchName,
         destTypeLabel(g.destination),
@@ -416,7 +421,16 @@ export default function PurchaseHistory() {
                     ? ` · ${g.destination.branchName}`
                     : ''}
                 </td>
-                <td style={{ fontWeight: 600 }}>{g.motherName}</td>
+                <td style={{ fontWeight: 600 }}>
+                  {g.batchId ? (
+                    <>
+                      Stock receipt #{g.batchId}
+                      <div style={{ fontWeight: 400, fontSize: 12, color: 'var(--text-muted)' }}>
+                        {g.rows.length} item(s): {g.mothers.slice(0, 2).join(', ')}{g.mothers.length > 2 ? ` +${g.mothers.length - 2}` : ''}
+                      </div>
+                    </>
+                  ) : g.motherName}
+                </td>
                 <td style={{ textAlign: 'right' }}>{g.qty}</td>
                 <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(g.value)}</td>
                 <td>
@@ -458,7 +472,9 @@ export default function PurchaseHistory() {
                     >
                       <Link
                         className="btn btn-sm btn-outline"
-                        to={`/dashboard/purchase-history/details?${destQueryParam(g.destination)}&mother=${encodeURIComponent(g.motherName)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`}
+                        to={g.batchId
+                          ? `/dashboard/purchase-history/details?batch=${g.batchId}`
+                          : `/dashboard/purchase-history/details?${destQueryParam(g.destination)}&mother=${encodeURIComponent(g.motherName)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`}
                         onClick={closeActionsMenu}
                       >
                         Details

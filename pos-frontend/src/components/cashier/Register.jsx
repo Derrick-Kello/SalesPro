@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useBranch } from '../../context/BranchContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { useAlert } from '../../context/AlertContext'
+import { usePermissions } from '../../context/PermissionContext'
 import Modal from '../Modal'
 import BarcodeDisplay from '../BarcodeDisplay'
 import { Search, ShoppingCart, UserPlus, Trash2, Banknote, CreditCard, Smartphone, Printer, X, Barcode, AlertTriangle, Wallet, ChevronDown, Volume2, VolumeX } from 'lucide-react'
@@ -75,6 +76,8 @@ function lineAvailableQty(p, branchStock, tagId) {
 export default function Register() {
   const { user } = useAuth()
   const { showError } = useAlert()
+  const { can } = usePermissions()
+  const canCreateCustomer = can('customers.create')
   const { fmt, currency } = useCurrency()
   const branchCtx = useBranch()
   const selectedBranchId = branchCtx?.selectedBranchId ?? null
@@ -963,16 +966,18 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
                 </option>
               ))}
             </select>
-            <button
-              className="btn btn-sm btn-outline"
-              onClick={() => {
-                setNewCust({ ...EMPTY_CUSTOMER, branchId: defaultCustomerBranchId })
-                setCustomerOpen(true)
-              }}
-              title="Register new customer"
-            >
-              <UserPlus size={13} strokeWidth={2} />
-            </button>
+            {canCreateCustomer && (
+              <button
+                className="btn btn-sm btn-outline"
+                onClick={() => {
+                  setNewCust({ ...EMPTY_CUSTOMER, branchId: defaultCustomerBranchId })
+                  setCustomerOpen(true)
+                }}
+                title="Register new customer"
+              >
+                <UserPlus size={13} strokeWidth={2} />
+              </button>
+            )}
           </div>
         </div>
 

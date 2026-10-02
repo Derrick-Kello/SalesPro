@@ -5,7 +5,7 @@ import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
-import { Plus, ArrowRight, Trash2, Search, ChevronLeft } from 'lucide-react'
+import { Plus, ArrowRight, Trash2, Search, ChevronLeft, Pencil, Eye } from 'lucide-react'
 import { usePermissions } from '../../context/PermissionContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { useAlert } from '../../context/AlertContext'
@@ -71,6 +71,7 @@ export default function Transfers() {
   const { fmt } = useCurrency()
   const { showError } = useAlert()
   const canDelete = can('transfers.delete')
+  const canEdit = can('transfers.edit')
   const canBackdate = can('transfers.backdate')
   const [transfers, setTransfers]       = useState([])
   const [branches, setBranches]         = useState([])
@@ -83,6 +84,10 @@ export default function Transfers() {
   const [productSearch, setProductSearch] = useState('')
   const [tableLoading, setTableLoading] = useState(true)
   const [saving, saveError, runSave, setSaveError] = useAsync()
+  const [detailGroup, setDetailGroup]   = useState(null)
+  const [editGroup, setEditGroup]       = useState(null)
+  const [editForm, setEditForm]         = useState({ lines: [], note: '', changeDate: false, transferDate: '' })
+  const [editSaving, editError, runEdit, setEditError] = useAsync()
 
   const productMap = useMemo(() => {
     const m = {}
@@ -278,9 +283,10 @@ export default function Transfers() {
     })
   }
 
-  async function deleteTransfer(id) {
-    if (!confirm('Delete this transfer record? Inventory changes will be reversed.')) return
-    try { await api.delete(`/transfers/${id}`); load(true) } catch (err) { showError(err.message) }
+  async function deleteGroup(g) {
+    const what = g.lines.length > 1 ? `transfer #${g.batchId} (${g.lines.length} products)` : 'this transfer record'
+    if (!confirm(`Delete ${what}? Inventory changes will be reversed.`)) return
+    try { await bulkDeleteLoop(api, '/transfers', g.lines.map((t) => t.id)); load(true) } catch (err) { showError(err.message) }
   }
 
   function locationLabel(t) {
@@ -294,16 +300,33 @@ export default function Transfers() {
       : t.toBranch?.name || '—'
   }
 
+  // Products moved in one save share a batch and show as a single transfer.
+  const groups = useMemo(() => {
+    const map = new Map()
+    for (const t of transfers) {
+      const key = t.batchId ? `b${t.batchId}` : `t${t.id}`
+      if (!map.has(key)) map.set(key, { key, batchId: t.batchId || null, first: t, lines: [] })
+      map.get(key).lines.push(t)
+    }
+    return [...map.values()].map((g) => ({
+      ...g,
+      qty: g.lines.reduce((sum, t) => sum + (t.quantity || 0), 0),
+      value: g.lines.reduce((sum, t) => sum + (t.totalValue || 0), 0),
+    }))
+  }, [transfers])
+
   const { selectedIds, bulkDeleting, setBulkDeleting, toggle, toggleAll, allSelected, clear } =
-    useTableSelection(transfers)
-  const colCount = canDelete ? 13 : 11
+    useTableSelection(groups, (g) => g.key)
+  const colCount = canDelete ? 13 : 12
 
   async function deleteSelected() {
     if (!selectedIds.length) return
-    if (!confirm(`Delete ${selectedIds.length} transfer(s)? Inventory will be reversed.`)) return
+    const chosen = groups.filter((g) => selectedIds.includes(g.key))
+    const ids = chosen.flatMap((g) => g.lines.map((t) => t.id))
+    if (!confirm(`Delete ${chosen.length} transfer(s) (${ids.length} product line(s))? Inventory will be reversed.`)) return
     setBulkDeleting(true)
     try {
-      await bulkDeleteLoop(api, '/transfers', selectedIds)
+      await bulkDeleteLoop(api, '/transfers', ids)
       clear()
       load(true)
     } catch (err) {
@@ -312,6 +335,44 @@ export default function Transfers() {
       setBulkDeleting(false)
     }
   }
+
+  function openEdit(g) {
+    setEditError('')
+    setEditForm({
+      lines: g.lines.map((t) => ({ id: t.id, quantity: String(t.quantity), original: t.quantity })),
+      note: g.first.note || '',
+      changeDate: false,
+      transferDate: toDatetimeLocalValue(new Date(g.first.createdAt)),
+    })
+    setEditGroup(g)
+  }
+
+  function updateEditLine(id, quantity) {
+    setEditForm((prev) => ({
+      ...prev,
+      lines: prev.lines.map((l) => (l.id === id ? { ...l, quantity } : l)),
+    }))
+  }
+
+  async function saveEdit() {
+    const bad = editForm.lines.find((l) => !(parseInt(l.quantity, 10) > 0))
+    if (bad) { setEditError('Every product needs a quantity of at least 1. Delete the transfer to undo it completely.'); return }
+    const dated = canBackdate && editForm.changeDate
+    if (dated && !editForm.transferDate) { setEditError('Choose the date the transfer happened'); return }
+    if (dated && new Date(editForm.transferDate) > new Date()) { setEditError('The transfer date cannot be in the future'); return }
+
+    await runEdit(async () => {
+      await api.patch('/transfers/bulk-edit', {
+        lines: editForm.lines.map((l) => ({ id: l.id, quantity: parseInt(l.quantity, 10) })),
+        note: editForm.note,
+        ...(dated ? { transferDate: new Date(editForm.transferDate).toISOString() } : {}),
+      })
+      setEditGroup(null)
+      load(true)
+    })
+  }
+
+  const transferById = useMemo(() => Object.fromEntries(transfers.map((t) => [t.id, t])), [transfers])
 
   return (
     <div>
@@ -331,48 +392,219 @@ export default function Transfers() {
           <thead>
             <tr>
               {canDelete && (
-                <TableSelectHeader checked={allSelected} disabled={tableLoading || !transfers.length} onChange={toggleAll} />
+                <TableSelectHeader checked={allSelected} disabled={tableLoading || !groups.length} onChange={toggleAll} />
               )}
               <th style={{ width: 44, textAlign: 'center' }}>#</th>
               <th>Date</th><th>Product</th><th>Qty</th>
               <th>Cost Price</th><th>Unit Price</th><th>Total Value</th>
               <th>From</th><th>To</th><th>By</th><th>Note</th>
-              {canDelete && <th>Actions</th>}
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {tableLoading && <LoadingRow cols={colCount} />}
-            {!tableLoading && transfers.length === 0 && (
+            {!tableLoading && groups.length === 0 && (
               <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>No transfers yet</td></tr>
             )}
-            {!tableLoading && transfers.map((t, idx) => (
-              <tr key={t.id}>
-                {canDelete && (
-                  <TableSelectCell checked={selectedIds.includes(t.id)} onChange={(c) => toggle(t.id, c)} />
-                )}
-                <TableNumberCell index={idx} />
-                <td style={{ fontSize: 13, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmtDateTime(t.createdAt)}</td>
-                <td style={{ fontWeight: 600 }}>{t.product ? productDisplayName(t.product) : '—'}</td>
-                <td style={{ fontWeight: 700 }}>{t.quantity}</td>
-                <td style={{ fontSize: 13 }}>{fmt(t.costPrice || 0)}</td>
-                <td style={{ fontSize: 13 }}>{fmt(t.unitPrice || 0)}</td>
-                <td style={{ fontWeight: 600, color: 'var(--primary)' }}>{fmt(t.totalValue || 0)}</td>
-                <td><span className="badge badge-warning">{locationLabel(t)}</span></td>
-                <td><span className="badge badge-success">{destLabel(t)}</span></td>
-                <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{t.transferredBy?.fullName}</td>
-                <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{t.note || '—'}</td>
-                {canDelete && (
-                  <td>
-                    <button className="icon-btn danger" title="Delete transfer" onClick={() => deleteTransfer(t.id)}>
-                      <Trash2 size={13} strokeWidth={2} />
-                    </button>
+            {!tableLoading && groups.map((g, idx) => {
+              const t = g.first
+              const multi = g.lines.length > 1
+              return (
+                <tr key={g.key}>
+                  {canDelete && (
+                    <TableSelectCell checked={selectedIds.includes(g.key)} onChange={(c) => toggle(g.key, c)} />
+                  )}
+                  <TableNumberCell index={idx} />
+                  <td style={{ fontSize: 13, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmtDateTime(t.createdAt)}</td>
+                  <td style={{ fontWeight: 600 }}>
+                    {multi ? (
+                      <>
+                        Transfer #{g.batchId}
+                        <div style={{ fontWeight: 400, fontSize: 12, color: 'var(--text-muted)' }}>
+                          {g.lines.length} products: {g.lines.slice(0, 2).map((l) => (l.product ? productDisplayName(l.product) : '—')).join(', ')}
+                          {g.lines.length > 2 ? ` +${g.lines.length - 2}` : ''}
+                        </div>
+                      </>
+                    ) : (t.product ? productDisplayName(t.product) : '—')}
                   </td>
-                )}
-              </tr>
-            ))}
+                  <td style={{ fontWeight: 700 }}>{g.qty}</td>
+                  <td style={{ fontSize: 13 }}>{multi ? '—' : fmt(t.costPrice || 0)}</td>
+                  <td style={{ fontSize: 13 }}>{multi ? '—' : fmt(t.unitPrice || 0)}</td>
+                  <td style={{ fontWeight: 600, color: 'var(--primary)' }}>{fmt(g.value)}</td>
+                  <td><span className="badge badge-warning">{locationLabel(t)}</span></td>
+                  <td><span className="badge badge-success">{destLabel(t)}</span></td>
+                  <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{t.transferredBy?.fullName}</td>
+                  <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{t.note || '—'}</td>
+                  <td>
+                    <div className="action-group">
+                      {multi && (
+                        <button className="icon-btn" title="View products" onClick={() => setDetailGroup(g)}>
+                          <Eye size={13} strokeWidth={2} />
+                        </button>
+                      )}
+                      {canEdit && (
+                        <button className="icon-btn primary" title="Edit transfer" onClick={() => openEdit(g)}>
+                          <Pencil size={13} strokeWidth={2} />
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button className="icon-btn danger" title="Delete transfer" onClick={() => deleteGroup(g)}>
+                          <Trash2 size={13} strokeWidth={2} />
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
+
+      {detailGroup && (
+        <Modal
+          title={`Transfer #${detailGroup.batchId} — ${detailGroup.lines.length} products`}
+          size="lg"
+          onClose={() => setDetailGroup(null)}
+          footer={
+            <>
+              {canEdit && (
+                <button className="btn btn-outline" onClick={() => { const g = detailGroup; setDetailGroup(null); openEdit(g) }}>
+                  <Pencil size={14} strokeWidth={2} style={{ marginRight: 6, verticalAlign: -2 }} /> Edit
+                </button>
+              )}
+              <button className="btn btn-primary" onClick={() => setDetailGroup(null)}>Close</button>
+            </>
+          }
+        >
+          <p className="modal-subtitle">
+            {locationLabel(detailGroup.first)} → {destLabel(detailGroup.first)} · {fmtDateTime(detailGroup.first.createdAt)}
+            {detailGroup.first.transferredBy?.fullName ? ` · by ${detailGroup.first.transferredBy.fullName}` : ''}
+            {detailGroup.first.note ? ` · ${detailGroup.first.note}` : ''}
+          </p>
+          <div className="table-container">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 44, textAlign: 'center' }}>#</th>
+                  <th>Product</th>
+                  <th style={{ textAlign: 'right' }}>Qty</th>
+                  <th style={{ textAlign: 'right' }}>Cost Price</th>
+                  <th style={{ textAlign: 'right' }}>Unit Price</th>
+                  <th style={{ textAlign: 'right' }}>Total Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {detailGroup.lines.map((l, i) => (
+                  <tr key={l.id}>
+                    <TableNumberCell index={i} />
+                    <td style={{ fontWeight: 600 }}>{l.product ? productDisplayName(l.product) : '—'}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{l.quantity}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(l.costPrice || 0)}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(l.unitPrice || 0)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(l.totalValue || 0)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr style={{ fontWeight: 700 }}>
+                  <td />
+                  <td>Total</td>
+                  <td style={{ textAlign: 'right' }}>{detailGroup.qty}</td>
+                  <td colSpan={2} />
+                  <td style={{ textAlign: 'right' }}>{fmt(detailGroup.value)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </Modal>
+      )}
+
+      {editGroup && (
+        <Modal
+          title={editGroup.lines.length > 1 ? `Edit Transfer #${editGroup.batchId}` : 'Edit Transfer'}
+          size="lg"
+          onClose={() => !editSaving && setEditGroup(null)}
+          footer={
+            <>
+              <button className="btn btn-outline" onClick={() => setEditGroup(null)} disabled={editSaving}>Cancel</button>
+              <SaveBtn loading={editSaving} onClick={saveEdit}>Save changes</SaveBtn>
+            </>
+          }
+        >
+          <p className="modal-subtitle">
+            {locationLabel(editGroup.first)} → {destLabel(editGroup.first)}. Changing a quantity moves only the
+            difference: more takes extra stock from the source, less sends it back from the destination.
+          </p>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
+            {editForm.lines.map((l) => {
+              const t = transferById[l.id]
+              const qty = parseInt(l.quantity, 10) || 0
+              const diff = qty - l.original
+              return (
+                <div
+                  key={l.id}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 100px 120px',
+                    gap: 8,
+                    alignItems: 'center',
+                    padding: '10px 12px',
+                    background: 'var(--bg-secondary, #f5f6fa)',
+                    borderRadius: 8,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>{t?.product ? productDisplayName(t.product) : `Transfer #${l.id}`}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>Recorded: {l.original}</div>
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    value={l.quantity}
+                    onChange={(e) => updateEditLine(l.id, e.target.value)}
+                    aria-label={`Quantity for ${t?.product ? productDisplayName(t.product) : l.id}`}
+                  />
+                  <div style={{ fontSize: 12, color: diff ? 'var(--text)' : 'var(--text-muted)', fontWeight: diff ? 600 : 400 }}>
+                    {diff > 0 ? `+${diff} from source` : diff < 0 ? `${-diff} back to source` : 'No change'}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="form-group" style={{ marginTop: 14 }}>
+            <label>Note</label>
+            <input value={editForm.note} onChange={(e) => setEditForm((p) => ({ ...p, note: e.target.value }))} placeholder="Optional reason for transfer" />
+          </div>
+
+          {canBackdate && (
+            <div className="form-group">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={editForm.changeDate}
+                  onChange={(e) => setEditForm((p) => ({ ...p, changeDate: e.target.checked }))}
+                  style={{ width: 'auto' }}
+                />
+                Change the transfer date
+              </label>
+              {editForm.changeDate && (
+                <input
+                  type="datetime-local"
+                  value={editForm.transferDate}
+                  onChange={(e) => setEditForm((p) => ({ ...p, transferDate: e.target.value }))}
+                  max={toDatetimeLocalValue(new Date())}
+                  style={{ marginTop: 8 }}
+                />
+              )}
+            </div>
+          )}
+
+          {editError && <div className="error-message">{editError}</div>}
+        </Modal>
+      )}
 
       {modal && (
         <Modal

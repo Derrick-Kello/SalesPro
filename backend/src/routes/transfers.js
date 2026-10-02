@@ -112,6 +112,7 @@ async function executeTransferInTransaction(
     note,
     transferredById,
     createdAt,
+    batchId,
   }
 ) {
   const pid = parseInt(productId, 10);
@@ -209,10 +210,81 @@ async function executeTransferInTransaction(
       toWarehouseId: hasToWh ? toWh : null,
       transferredById,
       note,
+      batchId: batchId ?? null,
       ...(createdAt ? { createdAt } : {}),
     },
     include: transferInclude,
   });
+}
+
+function sourceOf(t) {
+  return t.fromWarehouseId
+    ? { kind: "warehouse", id: t.fromWarehouseId }
+    : { kind: "branch", id: t.fromBranchId };
+}
+
+function destinationOf(t) {
+  return t.toWarehouseId
+    ? { kind: "warehouse", id: t.toWarehouseId }
+    : { kind: "branch", id: t.toBranchId };
+}
+
+async function stockAt(tx, loc, productId) {
+  const row =
+    loc.kind === "warehouse"
+      ? await tx.warehouseInventory.findUnique({
+          where: { warehouseId_productId: { warehouseId: loc.id, productId } },
+        })
+      : await tx.branchInventory.findUnique({
+          where: { branchId_productId: { branchId: loc.id, productId } },
+        });
+  return row?.quantity ?? 0;
+}
+
+async function changeStock(tx, loc, productId, delta) {
+  if (loc.kind === "warehouse") {
+    await tx.warehouseInventory.upsert({
+      where: { warehouseId_productId: { warehouseId: loc.id, productId } },
+      update: { quantity: { increment: delta } },
+      create: { warehouseId: loc.id, productId, quantity: delta },
+    });
+  } else {
+    await tx.branchInventory.upsert({
+      where: { branchId_productId: { branchId: loc.id, productId } },
+      update: { quantity: { increment: delta } },
+      create: { branchId: loc.id, productId, quantity: delta },
+    });
+  }
+}
+
+/**
+ * Change how many units a recorded transfer moved. Only the difference moves:
+ * a bigger quantity takes more from the source, a smaller one sends the extra
+ * back from the destination. Either side must still hold the stock.
+ */
+async function changeTransferQuantity(tx, transfer, newQty) {
+  const delta = newQty - transfer.quantity;
+  if (delta === 0) return;
+  const name = transfer.product?.name || `product #${transfer.productId}`;
+
+  if (delta > 0) {
+    const available = await stockAt(tx, sourceOf(transfer), transfer.productId);
+    if (available < delta) {
+      throw new ClientTransferError({
+        message: `Not enough stock at the source to raise ${name} by ${delta}. Available: ${available}.`,
+      });
+    }
+  } else {
+    const atDest = await stockAt(tx, destinationOf(transfer), transfer.productId);
+    if (atDest < -delta) {
+      throw new ClientTransferError({
+        message: `Cannot lower ${name} by ${-delta}: only ${atDest} left at the destination.`,
+      });
+    }
+  }
+
+  await changeStock(tx, sourceOf(transfer), transfer.productId, -delta);
+  await changeStock(tx, destinationOf(transfer), transfer.productId, delta);
 }
 
 router.post("/", checkPermission("transfers.create"), async (req, res) => {
@@ -271,6 +343,11 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
 
     const transfers = await prisma.$transaction(
       async (tx) => {
+        // Several products in one save are one transfer; a single line needs no batch.
+        const batch =
+          lines.length > 1
+            ? await tx.stockTransferBatch.create({ data: { transferredById: req.user.id } })
+            : null;
         const created = [];
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
@@ -294,6 +371,7 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
               note,
               transferredById: req.user.id,
               createdAt,
+              batchId: batch?.id,
             })
           );
         }
@@ -302,12 +380,13 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
       transactionOptions
     );
 
-    res.status(201).json({ created: transfers.length, transfers });
+    res.status(201).json({ created: transfers.length, batchId: transfers[0]?.batchId ?? null, transfers });
 
     logAudit(req, {
       action: "BULK_TRANSFER",
       entity: "StockTransfer",
       details: {
+        batchId: transfers[0]?.batchId ?? null,
         count: transfers.length,
         fromBranchId: locations.fromBr,
         fromWarehouseId: locations.fromWh,
@@ -323,6 +402,87 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
     }
     console.error(err);
     res.status(500).json({ error: "Bulk transfer failed" });
+  }
+});
+
+/**
+ * Edit recorded transfers in one go (a single transfer or every line of a
+ * multi-product one). Body: { lines: [{ id, quantity }], note?, transferDate? }.
+ * `note` and `transferDate` apply to every listed line; a date needs
+ * "transfers.backdate". Stock follows the quantity change; all or nothing.
+ */
+router.patch("/bulk-edit", checkPermission("transfers.edit"), async (req, res) => {
+  const lines = Array.isArray(req.body?.lines) ? req.body.lines : [];
+  if (!lines.length) {
+    return res.status(400).json({ error: "lines must be a non-empty array" });
+  }
+
+  try {
+    const createdAt = await resolveTransferDate(req);
+    const hasNote = req.body.note !== undefined;
+    const note = hasNote ? String(req.body.note ?? "").trim() || null : undefined;
+
+    const updated = await prisma.$transaction(
+      async (tx) => {
+        const out = [];
+        for (const line of lines) {
+          const id = parseInt(line?.id, 10);
+          if (!Number.isFinite(id) || id <= 0) {
+            throw new ClientTransferError({ message: "Each line needs a transfer id" });
+          }
+          const transfer = await tx.stockTransfer.findUnique({
+            where: { id },
+            include: { product: { select: { name: true } } },
+          });
+          if (!transfer) throw new ClientTransferError({ http: 404, message: `Transfer #${id} not found` });
+
+          const data = {};
+          if (line.quantity !== undefined && line.quantity !== "") {
+            const qty = parseInt(line.quantity, 10);
+            if (!Number.isFinite(qty) || qty <= 0) {
+              throw new ClientTransferError({
+                message: `${transfer.product?.name || `Transfer #${id}`}: quantity must be a positive integer`,
+              });
+            }
+            await changeTransferQuantity(tx, transfer, qty);
+            data.quantity = qty;
+            data.totalValue = (transfer.costPrice || 0) * qty;
+          }
+          if (hasNote) data.note = note;
+          if (createdAt) data.createdAt = createdAt;
+
+          // eslint-disable-next-line no-await-in-loop
+          out.push(
+            Object.keys(data).length
+              ? await tx.stockTransfer.update({ where: { id }, data, include: transferInclude })
+              : transfer
+          );
+          out[out.length - 1].previousQuantity = transfer.quantity;
+        }
+        return out;
+      },
+      transactionOptions
+    );
+
+    res.json({ updated: updated.length });
+
+    logAudit(req, {
+      action: "EDIT_TRANSFER",
+      entity: "StockTransfer",
+      entityId: updated.map((t) => t.id).join(","),
+      details: {
+        lines: updated.map((t) => ({ id: t.id, from: t.previousQuantity, to: t.quantity })),
+        ...(hasNote ? { note } : {}),
+        ...(createdAt ? { backdatedTo: createdAt.toISOString() } : {}),
+      },
+      branchId: updated[0]?.toBranchId || updated[0]?.fromBranchId || null,
+    });
+  } catch (err) {
+    if (err instanceof ClientTransferError) {
+      return res.status(err.http ?? 400).json({ error: err.message });
+    }
+    console.error("[PATCH /transfers/bulk-edit]", err);
+    res.status(500).json({ error: "Could not update transfer" });
   }
 });
 

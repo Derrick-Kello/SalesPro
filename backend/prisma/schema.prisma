@@ -96,6 +96,7 @@ model WarehouseStockReceipt {
   supplier          String?
   note              String?
   receivedById      Int
+  batchId           Int?
   createdAt         DateTime @default(now())
 
   warehouse  Warehouse? @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
@@ -103,10 +104,24 @@ model WarehouseStockReceipt {
   product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
   tag        Tag?       @relation(fields: [tagId], references: [id], onDelete: SetNull)
   receivedBy User       @relation(fields: [receivedById], references: [id])
+  batch      StockReceiptBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
 
   @@index([warehouseId, createdAt])
   @@index([branchId, createdAt])
+  @@index([batchId])
   @@map("warehouse_stock_receipts")
+}
+
+// One purchase recorded in a single save (bulk form or spreadsheet). Its lines
+// are ordinary receipt rows that share the batch id.
+model StockReceiptBatch {
+  id           Int      @id @default(autoincrement())
+  receivedById Int
+  createdAt    DateTime @default(now())
+
+  receipts WarehouseStockReceipt[]
+
+  @@map("stock_receipt_batches")
 }
 
 // Stock held at a warehouse (isolated from branch retail stock until transferred)
@@ -155,6 +170,7 @@ model StockTransfer {
   toWarehouseId    Int?
   transferredById  Int
   note             String?
+  batchId          Int?
   createdAt        DateTime @default(now())
 
   product        Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -163,8 +179,22 @@ model StockTransfer {
   toBranch       Branch?   @relation("ToBranch", fields: [toBranchId], references: [id])
   toWarehouse    Warehouse? @relation("ToWarehouse", fields: [toWarehouseId], references: [id])
   transferredBy  User      @relation(fields: [transferredById], references: [id])
+  batch          StockTransferBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
 
+  @@index([batchId])
   @@map("stock_transfers")
+}
+
+// Several products moved in one save. Its lines are ordinary transfer rows
+// that share the batch id.
+model StockTransferBatch {
+  id              Int      @id @default(autoincrement())
+  transferredById Int
+  createdAt       DateTime @default(now())
+
+  transfers StockTransfer[]
+
+  @@map("stock_transfer_batches")
 }
 
 // Users who can log into the system - admins, managers, and cashiers

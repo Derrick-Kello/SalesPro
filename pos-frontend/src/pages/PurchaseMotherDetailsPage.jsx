@@ -41,6 +41,7 @@ export default function PurchaseMotherDetailsPage() {
   const [savingEdit, setSavingEdit] = useState(false)
   const [savingPayment, setSavingPayment] = useState(false)
 
+  const batch = params.get('batch') || ''
   const mother = params.get('mother') || ''
   const warehouseId = params.get('warehouseId') || ''
   const branchId = params.get('branchId') || ''
@@ -51,13 +52,16 @@ export default function PurchaseMotherDetailsPage() {
     setLoading(true)
     try {
       const qs = new URLSearchParams()
+      if (batch) qs.set('batchId', batch)
       if (warehouseId) qs.set('warehouseId', warehouseId)
       if (branchId) qs.set('branchId', branchId)
       if (startDate) qs.set('startDate', startDate)
       if (endDate) qs.set('endDate', endDate)
       const list = await api.get(`/purchase/warehouse-receipts${qs.toString() ? `?${qs}` : ''}`)
       const needle = normalizeMotherName(mother)
-      const filtered = (Array.isArray(list) ? list : []).filter((r) => normalizeMotherName(r?.product?.name) === needle)
+      const filtered = (Array.isArray(list) ? list : []).filter((r) =>
+        batch ? String(r.batchId) === batch : normalizeMotherName(r?.product?.name) === needle
+      )
       setRows(filtered)
       const [sp, wh, pr, br] = await Promise.all([
         api.get('/suppliers').catch(() => []),
@@ -77,7 +81,7 @@ export default function PurchaseMotherDetailsPage() {
     }
   }
 
-  useEffect(() => { load() }, [mother, warehouseId, branchId, startDate, endDate])
+  useEffect(() => { load() }, [batch, mother, warehouseId, branchId, startDate, endDate])
 
   const filteredRows = useMemo(() => {
     const q = tableSearch.trim()
@@ -239,12 +243,16 @@ export default function PurchaseMotherDetailsPage() {
       <Navbar />
       <main className="dashboard-main" style={{ maxWidth: 1280, margin: '0 auto' }}>
         <div className="section-header">
-          <h2>Mother Variant Details</h2>
+          <h2>{batch ? 'Stock Receipt Details' : 'Mother Variant Details'}</h2>
           <Link className="btn btn-outline" to="/dashboard">Back to Dashboard</Link>
         </div>
         <div style={{ marginBottom: 14, color: 'var(--text-muted)' }}>
-          <strong style={{ color: 'var(--text)' }}>{mother || 'Unknown variant'}</strong>
-          <span> · Total Qty: {summary.qty} · Total Value: {fmt(summary.value)} · Paid lines: {summary.paid}/{rows.length}</span>
+          <strong style={{ color: 'var(--text)' }}>
+            {batch
+              ? `Stock receipt #${batch}${rows[0] ? ` · ${receiptDestination(rows[0]).name ?? ''}` : ''}${rows[0]?.createdAt ? ` · ${fmtDateTime(rows[0].createdAt)}` : ''}`
+              : mother || 'Unknown variant'}
+          </strong>
+          <span> · Items: {rows.length} · Total Qty: {summary.qty} · Total Value: {fmt(summary.value)} · Paid lines: {summary.paid}/{rows.length}</span>
         </div>
 
         <TableBulkBar
@@ -304,7 +312,7 @@ export default function PurchaseMotherDetailsPage() {
               )}
               {!loading && filteredRows.length === 0 && (
                 <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '30px 0' }}>
-                  {rows.length === 0 ? 'No items under this mother variant.' : 'No lines match your search.'}
+                  {rows.length === 0 ? (batch ? 'No items left on this receipt.' : 'No items under this mother variant.') : 'No lines match your search.'}
                 </td></tr>
               )}
               {!loading && filteredRows.map((r, idx) => (

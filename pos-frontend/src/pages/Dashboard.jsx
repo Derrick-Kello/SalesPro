@@ -92,9 +92,10 @@ const SIDEBAR = [
     ],
   },
   {
-    label: 'People', icon: UsersIcon, perm: 'customers.view',
+    label: 'People', icon: UsersIcon, perm: ['customers.view', 'customers.create', 'suppliers.view', 'users.view'],
     children: [
-      { key: 'customers', label: 'Customers', icon: UsersIcon, perm: 'customers.view' },
+      // Adding customers is its own permission, so a sales assistant can add without seeing the list
+      { key: 'customers', label: 'Customers', icon: UsersIcon, perm: ['customers.view', 'customers.create'] },
       { key: 'suppliers', label: 'Suppliers', icon: Truck,      perm: 'suppliers.view' },
       { key: 'users',     label: 'Users',     icon: UserCog,    perm: 'users.view' },
     ],
@@ -181,6 +182,7 @@ function KeepAlive({ active, visited }) {
 
 export default function Dashboard() {
   const { can } = usePermissions()
+  const canAny = (perm) => (Array.isArray(perm) ? perm.some(can) : can(perm))
   const { user, logout } = useAuth()
   const routerNavigate = useNavigate()
   const [active, setActive] = useState('overview')
@@ -239,11 +241,11 @@ export default function Dashboard() {
 
   function isVisible(item) {
     if (item.adminOnly) return user?.role === 'ADMIN'
-    if (item.perm) return can(item.perm)
+    if (item.perm) return canAny(item.perm)
     return true
   }
 
-  const visibleChildrenOf = (item) => item.children.filter(c => !c.perm || can(c.perm))
+  const visibleChildrenOf = (item) => item.children.filter(c => !c.perm || canAny(c.perm))
   const menuItems = SIDEBAR.filter(isVisible)
 
   // Phones: a short menu becomes a bottom tab bar. The personal settings

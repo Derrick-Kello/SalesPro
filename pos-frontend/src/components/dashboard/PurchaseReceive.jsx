@@ -375,8 +375,11 @@ export default function PurchaseReceive() {
       })
 
       setBulkMsg(res)
-      setPendingBulkLines([])
-      load(true)
+      // Nothing is saved when a row is rejected, so keep the lines for another try
+      if (res.createdCount) {
+        setPendingBulkLines([])
+        load(true)
+      }
     })
   }
 
@@ -835,18 +838,19 @@ export default function PurchaseReceive() {
                   lineHeight: 1.5,
                 }}
               >
-                <strong>{bulkMsg.createdCount}</strong> line(s) created
-                {bulkMsg.failedCount > 0 ? (
+                {bulkMsg.createdCount > 0 ? (
                   <>
-                    , <strong>{bulkMsg.failedCount}</strong> skipped
+                    Recorded {bulkMsg.batchId ? <>stock receipt <strong>#{bulkMsg.batchId}</strong> with </> : ''}
+                    <strong>{bulkMsg.createdCount}</strong> line(s).
                   </>
-                ) : null}
-                .
+                ) : (
+                  <>Nothing was saved. Fix these rows in the file and upload it again.</>
+                )}
                 {bulkMsg.errors?.length > 0 && (
                   <ul style={{ margin: '10px 0 0', paddingLeft: 18 }}>
                     {bulkMsg.errors.slice(0, 8).map((e) => (
                       <li key={e.line}>
-                        Row {e.line}: {e.error}
+                        {e.line ? `Row ${e.line}: ` : ''}{e.error}
                       </li>
                     ))}
                     {bulkMsg.errors.length > 8 ? <li>…</li> : null}

@@ -20,7 +20,7 @@ import CustomerFields, { EMPTY_CUSTOMER, customerFormError, customerPayload, use
 export default function Customers() {
   const { fmt } = useCurrency()
   const { can } = usePermissions()
-  const { showError } = useAlert()
+  const { showError, showSuccess } = useAlert()
   const [customers, setCustomers]       = useState([])
   const [search, setSearch]             = useState('')
   const [modal, setModal]               = useState(false)
@@ -33,13 +33,17 @@ export default function Customers() {
   const [histLoading,, runHist] = useAsync()
   const branchCtx = useBranch()
   const { branches, defaultId: defaultBranchId } = useCustomerBranches(branchCtx?.selectedBranchId)
+  const canView = can('customers.view')
+  const canCreate = can('customers.create')
+  const canEdit = can('customers.edit')
 
   async function load(silent) {
+    if (!canView) return
     if (!silent) setTableLoading(true)
     try { setCustomers(await api.get('/customers')) } catch {} finally { if (!silent) setTableLoading(false) }
   }
 
-  useEffect(() => { load() }, [])
+  useEffect(() => { load() }, [canView])
   useTabRefresh('customers', () => load(true))
 
   function openAdd() { setForm({ ...EMPTY_CUSTOMER, branchId: defaultBranchId }); setEditId(null); setSaveError(''); setModal(true) }
@@ -65,7 +69,9 @@ export default function Customers() {
       const payload = customerPayload(form)
       if (editId) await api.put(`/customers/${editId}`, payload)
       else await api.post('/customers', payload)
-      setModal(false); load(true)
+      setModal(false)
+      if (!editId && !canView) showSuccess(`${payload.name || 'Customer'} added`)
+      load(true)
     })
   }
 
@@ -100,8 +106,19 @@ export default function Customers() {
     <div>
       <div className="section-header">
         <div className="section-title"><h2>Customers</h2><RefreshButton onRefresh={() => load(true)} /></div>
-        <button className="btn btn-primary" onClick={openAdd}><Plus size={15} strokeWidth={2.5} /> Add Customer</button>
+        {canCreate && (
+          <button className="btn btn-primary" onClick={openAdd}><Plus size={15} strokeWidth={2.5} /> Add Customer</button>
+        )}
       </div>
+
+      {!canView && (
+        <p style={{ color: 'var(--text-muted)', fontSize: 14, maxWidth: 560, lineHeight: 1.5 }}>
+          You can add new customers here and from the register. Seeing the customer list needs the
+          View Customers permission.
+        </p>
+      )}
+
+      {canView && (<>
 
       <div className="search-bar">
         <div style={{ position: 'relative', flex: 1 }}>
@@ -152,7 +169,9 @@ export default function Customers() {
                 <td><span className="badge badge-info">{c.loyaltyPoints} pts</span></td>
                 <td>
                   <div className="action-group">
-                    <button className="icon-btn primary" title="Edit" onClick={() => openEdit(c)}><Pencil size={13} strokeWidth={2} /></button>
+                    {canEdit && (
+                      <button className="icon-btn primary" title="Edit" onClick={() => openEdit(c)}><Pencil size={13} strokeWidth={2} /></button>
+                    )}
                     <button className="icon-btn" title="Purchase history" disabled={histLoading} onClick={() => viewHistory(c.id)}><History size={13} strokeWidth={2} /></button>
                     {can('customers.delete') && (
                       <button className="icon-btn danger" title="Delete customer" onClick={() => deleteCustomer(c.id)}><Trash2 size={13} strokeWidth={2} /></button>
@@ -164,6 +183,7 @@ export default function Customers() {
           </tbody>
         </table>
       </div>
+      </>)}
 
       {modal && (
         <Modal title={editId ? 'Edit Customer' : 'Add Customer'} onClose={() => setModal(false)}
