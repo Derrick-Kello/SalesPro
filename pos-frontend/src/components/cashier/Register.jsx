@@ -1229,27 +1229,30 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
 
           <div className="form-group" style={{ marginTop: 12 }}>
             <label>Checkout</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 20px', marginTop: 8 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input
-                  type="radio"
-                  name="checkout-mode"
-                  checked={checkoutMode === 'full'}
-                  disabled={processing}
-                  onChange={() => setCheckoutMode('full')}
-                />
-                Full payment
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input
-                  type="radio"
-                  name="checkout-mode"
-                  checked={checkoutMode === 'partial'}
-                  disabled={processing || payMethod === 'PAYSTACK'}
-                  onChange={() => setCheckoutMode('partial')}
-                />
-                Partial payment (deposit)
-              </label>
+            {/* Two fixed segments, side by side on every screen size. */}
+            <div className="checkout-mode" role="radiogroup" aria-label="Checkout">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={checkoutMode === 'full'}
+                className={'checkout-mode-btn' + (checkoutMode === 'full' ? ' active' : '')}
+                disabled={processing}
+                onClick={() => setCheckoutMode('full')}
+              >
+                <span className="checkout-mode-title">Full payment</span>
+                <span className="checkout-mode-sub">Whole total now</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={checkoutMode === 'partial'}
+                className={'checkout-mode-btn' + (checkoutMode === 'partial' ? ' active' : '')}
+                disabled={processing || payMethod === 'PAYSTACK'}
+                onClick={() => setCheckoutMode('partial')}
+              >
+                <span className="checkout-mode-title">Partial payment</span>
+                <span className="checkout-mode-sub">Pay a deposit</span>
+              </button>
             </div>
             {payMethod === 'PAYSTACK' && (
               <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>Paystack always settles the full invoice amount.</p>
