@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import RefreshButton from '../RefreshButton'
 import { useAuth } from '../../context/AuthContext'
@@ -9,8 +9,129 @@ import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
-import { PackagePlus } from 'lucide-react'
+import { PackagePlus, Search, FileDown, FileText } from 'lucide-react'
 import { productDisplayName } from '../../utils/productDisplay'
+import { matchesSearch } from '../../utils/search'
+import { downloadReportCsv, downloadReportPdf } from '../../utils/reportExport'
+
+const isLow = (i) => i.quantity <= i.lowStockAlert
+
+function filterInventory(rows, search, locationOf) {
+  const q = search.trim()
+  if (!q) return rows
+  return rows.filter((i) =>
+    matchesSearch(
+      q,
+      productDisplayName(i.product),
+      i.product?.name,
+      i.product?.category,
+      i.product?.barcode,
+      i.supplier,
+      locationOf(i),
+      isLow(i) ? 'low stock' : 'in stock',
+    ),
+  )
+}
+
+/**
+ * Turn the rows currently on screen (after search) into the shared report
+ * model, so the file matches the table the user is looking at.
+ */
+function inventoryModel({ title, filename, rows, locationLabel, locationOf, meta }) {
+  const columns = ['#', 'Product', 'Category', ...(locationLabel ? [locationLabel] : []), 'Stock', 'Alert level', 'Supplier', 'Status']
+  const align = ['center', null, null, ...(locationLabel ? [null] : []), 'right', 'right', null, null]
+  const totalPieces = rows.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0)
+  const lowCount = rows.filter(isLow).length
+
+  return {
+    title,
+    filename,
+    meta,
+    sections: [
+      {
+        kind: 'stats',
+        title: 'Summary',
+        items: [
+          { label: 'Stock lines', value: rows.length },
+          { label: 'Pieces on hand', value: totalPieces },
+          { label: 'Low stock lines', value: lowCount },
+        ],
+      },
+      {
+        kind: 'table',
+        title: 'Stock lines',
+        columns,
+        align,
+        rows: rows.map((i, idx) => [
+          idx + 1,
+          productDisplayName(i.product),
+          i.product?.category || '',
+          ...(locationLabel ? [locationOf(i) || ''] : []),
+          Number(i.quantity) || 0,
+          Number(i.lowStockAlert) || 0,
+          i.supplier || '',
+          isLow(i) ? 'Low Stock' : 'In Stock',
+        ]),
+        footer: rows.length
+          ? ['', 'Total', '', ...(locationLabel ? [''] : []), totalPieces, '', '', `${lowCount} low`]
+          : undefined,
+      },
+    ],
+  }
+}
+
+function InventoryToolbar({ search, onSearch, placeholder, canExport, onExport, children }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+      {children}
+      <div className="search-bar" style={{ flex: '1 1 260px', marginBottom: 0 }}>
+        <div style={{ position: 'relative', flex: 1 }}>
+          <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-light)', pointerEvents: 'none' }} />
+          <input
+            value={search}
+            onChange={(e) => onSearch(e.target.value)}
+            placeholder={placeholder}
+            style={{ paddingLeft: 36, width: '100%' }}
+          />
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+        <button
+          type="button"
+          className="btn btn-outline"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          disabled={!canExport}
+          title={canExport ? 'Download this list as CSV' : 'Nothing to export'}
+          onClick={() => onExport('csv')}
+        >
+          <FileDown size={16} strokeWidth={2} /> CSV
+        </button>
+        <button
+          type="button"
+          className="btn btn-outline"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          disabled={!canExport}
+          title={canExport ? 'Download this list as PDF' : 'Nothing to export'}
+          onClick={() => onExport('pdf')}
+        >
+          <FileText size={16} strokeWidth={2} /> PDF
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function exportMeta({ scope, search, user }) {
+  const meta = [scope, `Stock as of: ${new Date().toLocaleString()}`]
+  if (search.trim()) meta.push(`Search: "${search.trim()}"`)
+  meta.push(`Exported by: ${user?.fullName || user?.username || '—'}`)
+  return meta
+}
+
+function download(format, model) {
+  if (format === 'csv') downloadReportCsv(model)
+  else downloadReportPdf(model)
+}
 
 function BranchInventory() {
   const { user } = useAuth()
@@ -27,7 +148,31 @@ function BranchInventory() {
   const [setQty, setSetQty]             = useState('')
   const [supplier, setSupplier]         = useState('')
   const [tableLoading, setTableLoading] = useState(true)
+  const [search, setSearch]             = useState('')
+  const [branches, setBranches]         = useState([])
   const [saving,, runSave] = useAsync()
+
+  const branchName = (i) => i.branch?.name
+  const rows = useMemo(() => filterInventory(inventory, search, branchName), [inventory, search])
+
+  useEffect(() => {
+    if (user?.role !== 'ADMIN') return
+    api.get('/branches').then(setBranches).catch(() => {})
+  }, [user?.role])
+
+  function handleExport(format) {
+    const scope = selectedBranchId
+      ? `Branch: ${branches.find((b) => b.id === selectedBranchId)?.name ?? inventory[0]?.branch?.name ?? `Branch #${selectedBranchId}`}`
+      : user?.role === 'ADMIN' ? 'Branch: All branches' : `Branch: ${user?.branch?.name ?? inventory[0]?.branch?.name ?? 'My branch'}`
+    download(format, inventoryModel({
+      title: 'Branch Inventory',
+      filename: 'branch-inventory',
+      rows,
+      locationLabel: showBranchCol ? 'Branch' : null,
+      locationOf: branchName,
+      meta: exportMeta({ scope, search, user }),
+    }))
+  }
 
   async function load(silent) {
     if (!silent) setTableLoading(true)
@@ -60,9 +205,15 @@ function BranchInventory() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+      <InventoryToolbar
+        search={search}
+        onSearch={setSearch}
+        placeholder={showBranchCol ? 'Search product, category, supplier, branch…' : 'Search product, category, supplier…'}
+        canExport={!tableLoading && rows.length > 0}
+        onExport={handleExport}
+      >
         <RefreshButton onRefresh={() => load(true)} />
-      </div>
+      </InventoryToolbar>
 
       <div className="table-container">
         <table className="data-table">
@@ -80,11 +231,11 @@ function BranchInventory() {
           </thead>
           <tbody>
             {tableLoading && <LoadingRow cols={colCount} />}
-            {!tableLoading && inventory.length === 0 && (
-              <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>No inventory data found</td></tr>
+            {!tableLoading && rows.length === 0 && (
+              <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>{inventory.length ? 'No stock lines match this search' : 'No inventory data found'}</td></tr>
             )}
-            {!tableLoading && inventory.map(i => {
-              const low = i.quantity <= i.lowStockAlert
+            {!tableLoading && rows.map(i => {
+              const low = isLow(i)
               return (
                 <tr key={`${i.branchId}-${i.productId}`}>
                   <td style={{ fontWeight: 600 }}>{productDisplayName(i.product)}</td>
@@ -145,7 +296,26 @@ function WarehouseInventory() {
   const [setQty, setSetQty]             = useState('')
   const [supplier, setSupplier]         = useState('')
   const [tableLoading, setTableLoading] = useState(true)
+  const [search, setSearch]             = useState('')
   const [saving,, runSave] = useAsync()
+
+  const warehouseName = (i) => i.warehouse?.name
+  const rows = useMemo(() => filterInventory(inventory, search, warehouseName), [inventory, search])
+
+  function handleExport(format) {
+    const wh = warehouses.find((w) => String(w.id) === String(warehouseId))
+    const scope = warehouseId
+      ? `Warehouse: ${wh?.name ?? `Warehouse #${warehouseId}`}${wh?.branch?.name ? ` (${wh.branch.name})` : ''}`
+      : 'Warehouse: All warehouses'
+    download(format, inventoryModel({
+      title: 'Warehouse Inventory',
+      filename: 'warehouse-inventory',
+      rows,
+      locationLabel: showWarehouseCol ? 'Warehouse' : null,
+      locationOf: warehouseName,
+      meta: exportMeta({ scope, search, user }),
+    }))
+  }
 
   async function load(silent) {
     if (!silent) setTableLoading(true)
@@ -189,7 +359,13 @@ function WarehouseInventory() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
+      <InventoryToolbar
+        search={search}
+        onSearch={setSearch}
+        placeholder={showWarehouseCol ? 'Search product, category, supplier, warehouse…' : 'Search product, category, supplier…'}
+        canExport={!tableLoading && rows.length > 0}
+        onExport={handleExport}
+      >
         <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} style={{ minWidth: 220 }}>
           <option value="">All warehouses</option>
           {warehouses.map((w) => (
@@ -199,7 +375,7 @@ function WarehouseInventory() {
           ))}
         </select>
         <RefreshButton onRefresh={() => load(true)} />
-      </div>
+      </InventoryToolbar>
 
       <div className="table-container">
         <table className="data-table">
@@ -217,11 +393,11 @@ function WarehouseInventory() {
           </thead>
           <tbody>
             {tableLoading && <LoadingRow cols={colCount} />}
-            {!tableLoading && inventory.length === 0 && (
-              <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>No warehouse stock found</td></tr>
+            {!tableLoading && rows.length === 0 && (
+              <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>{inventory.length ? 'No stock lines match this search' : 'No warehouse stock found'}</td></tr>
             )}
-            {!tableLoading && inventory.map(i => {
-              const low = i.quantity <= i.lowStockAlert
+            {!tableLoading && rows.map(i => {
+              const low = isLow(i)
               return (
                 <tr key={`${i.warehouseId}-${i.productId}`}>
                   <td style={{ fontWeight: 600 }}>{productDisplayName(i.product)}</td>
