@@ -167,13 +167,25 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
 });
 
 router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("expenses.edit"), async (req, res) => {
-  const { title, amount, categoryId, note, date } = req.body;
+  const { title, amount, categoryId, note, date, branchId: bodyBranchId } = req.body;
   const id = parseInt(req.params.id, 10);
   try {
     const before = await prisma.expense.findUnique({ where: { id }, include: { salaryPayout: { select: { id: true } } } });
     if (!before) return res.status(404).json({ error: "Expense not found" });
     if (before.salaryPayout) {
       return res.status(400).json({ error: "This expense was posted by a salary payment. Change it under Salaries → Payouts." });
+    }
+
+    // Moving an expense to another branch: same rule as creating one there.
+    let branchId;
+    if (bodyBranchId != null && bodyBranchId !== "") {
+      branchId = parseInt(bodyBranchId, 10);
+      const allowed = req.user.role === "ADMIN" || getUserBranchIds(req.user).includes(branchId);
+      if (Number.isNaN(branchId) || !allowed) {
+        return res.status(403).json({ error: "You can only move expenses to a branch you are assigned to" });
+      }
+      const branch = await prisma.branch.findUnique({ where: { id: branchId }, select: { id: true } });
+      if (!branch) return res.status(400).json({ error: "Branch not found" });
     }
     const expense = await prisma.expense.update({
       where: { id },
@@ -183,6 +195,7 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
         categoryId: categoryId ? parseInt(categoryId, 10) : undefined,
         note,
         date: date ? new Date(date) : undefined,
+        branchId,
       },
       include: {
         category: true,
@@ -194,7 +207,12 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
       action: "UPDATE_EXPENSE",
       entity: "Expense",
       entityId: id,
-      details: { title: expense.title, amount: expense.amount, categoryId: expense.categoryId },
+      details: {
+        title: expense.title,
+        amount: expense.amount,
+        categoryId: expense.categoryId,
+        ...(expense.branchId !== before.branchId ? { branchFrom: before.branchId, branchTo: expense.branchId } : {}),
+      },
       branchId: expense.branchId,
     });
     recheckMonth(before.date);

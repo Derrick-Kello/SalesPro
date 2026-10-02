@@ -15,7 +15,7 @@ import { fmtDate } from '../../utils/dateFormat'
 import { bulkDeleteLoop } from '../../utils/bulkDelete'
 import { useAlert } from '../../context/AlertContext'
 
-const EMPTY = { title: '', amount: '', categoryId: '', note: '', date: '' }
+const EMPTY = { title: '', amount: '', categoryId: '', note: '', date: '', branchId: '' }
 
 export default function AllExpenses() {
   const { showError } = useAlert()
@@ -26,6 +26,7 @@ export default function AllExpenses() {
   const showBranchCol = isAdmin && !selectedBranchId
   const [expenses, setExpenses]         = useState([])
   const [categories, setCategories]     = useState([])
+  const [branches, setBranches]         = useState([])
   const [modal, setModal]               = useState(false)
   const [form, setForm]                 = useState(EMPTY)
   const [editId, setEditId]             = useState(null)
@@ -56,19 +57,30 @@ export default function AllExpenses() {
   }
 
   useEffect(() => { load() }, [selectedBranchId])
+  useEffect(() => {
+    // Admins get every branch; everyone else the branches they are assigned to
+    api.get('/branches?assignedOnly=true')
+      .then((br) => setBranches(Array.isArray(br) ? br.filter((b) => b.isActive !== false) : []))
+      .catch(() => setBranches([]))
+  }, [])
   useTabRefresh('expenses-all', () => load(false, true))
 
-  function openAdd() { setForm({ ...EMPTY, date: new Date().toISOString().split('T')[0] }); setEditId(null); setSaveError(''); setModal(true) }
+  function defaultBranchId() {
+    const id = selectedBranchId ?? user?.branchId ?? (branches.length === 1 ? branches[0].id : null)
+    return id != null ? String(id) : ''
+  }
+  function openAdd() { setForm({ ...EMPTY, date: new Date().toISOString().split('T')[0], branchId: defaultBranchId() }); setEditId(null); setSaveError(''); setModal(true) }
   function openEdit(e) {
-    setForm({ title: e.title, amount: e.amount, categoryId: e.categoryId, note: e.note || '', date: e.date.split('T')[0] })
+    setForm({ title: e.title, amount: e.amount, categoryId: e.categoryId, note: e.note || '', date: e.date.split('T')[0], branchId: e.branchId != null ? String(e.branchId) : '' })
     setEditId(e.id); setSaveError(''); setModal(true)
   }
 
   async function save() {
     if (!form.title || !form.amount || !form.categoryId) { setSaveError('Title, amount and category are required'); return }
     await runSave(async () => {
-      if (editId) await api.put(`/expenses/${editId}`, form)
-      else await api.post('/expenses', form)
+      const payload = { ...form, branchId: form.branchId ? parseInt(form.branchId, 10) : undefined }
+      if (editId) await api.put(`/expenses/${editId}`, payload)
+      else await api.post('/expenses', payload)
       setModal(false); load(false, true)
     })
   }
@@ -179,6 +191,18 @@ export default function AllExpenses() {
             </div>
             <div className="form-group"><label>Date</label><input type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} /></div>
           </div>
+          {branches.length > 0 && (
+            <div className="form-group"><label>Branch</label>
+              <select value={form.branchId} onChange={e => setForm(f => ({ ...f, branchId: e.target.value }))}>
+                {/* Older expenses may have no branch; leaving this blank keeps it that way */}
+                <option value="">{editId ? 'No branch' : 'Default branch'}</option>
+                {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                {form.branchId && !branches.some(b => String(b.id) === form.branchId) && (
+                  <option value={form.branchId}>{expenses.find(x => x.id === editId)?.branch?.name || `Branch #${form.branchId}`}</option>
+                )}
+              </select>
+            </div>
+          )}
           <div className="form-group"><label>Note</label><input value={form.note} onChange={e => setForm(f => ({ ...f, note: e.target.value }))} placeholder="Optional note" /></div>
           {saveError && <div className="error-message">{saveError}</div>}
         </Modal>
