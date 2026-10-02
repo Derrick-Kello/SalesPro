@@ -3055,3 +3055,84 @@ body:has(.phone-tabbar) .pwa-update-bar {
 }
 .checkout-mode-title { font-size: 14px; font-weight: 700; }
 .checkout-mode-sub { font-size: 11.5px; font-weight: 500; opacity: 0.8; }
+
+/* ── Purchase: bulk receive (several items in one save) ── */
+.bulk-receipt-defaults {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0 12px;
+  align-items: end;
+  padding: 14px 14px 0;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: var(--surface2);
+}
+.bulk-receipt-apply .btn { width: 100%; }
+
+.bulk-receipt-picker {
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+.bulk-receipt-picker-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.bulk-receipt-picker-head input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 14px;
+  background: var(--surface);
+  color: var(--text);
+}
+.bulk-receipt-picker-head input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+.bulk-receipt-picker-head .btn { white-space: nowrap; }
+.bulk-receipt-picker-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.bulk-receipt-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.bulk-receipt-option:hover { background: var(--surface2); }
+.bulk-receipt-option.is-selected { background: var(--primary-light); font-weight: 600; }
+.bulk-receipt-option input { width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--primary); }
+.bulk-receipt-option-meta { font-size: 12px; font-weight: 400; color: var(--text-muted); white-space: nowrap; }
+
+.bulk-receipt-table td { vertical-align: top; }
+.bulk-receipt-table input,
+.bulk-receipt-table select {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 13px;
+  background: var(--surface);
+  color: var(--text);
+}
+.bulk-receipt-table input:focus,
+.bulk-receipt-table select:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-ring);
+}
+.bulk-receipt-table [aria-invalid="true"] { border-color: var(--danger); }
+.bulk-receipt-table tr.has-error td { background: var(--danger-light, rgba(239,68,68,0.06)); }
+.bulk-receipt-line-error { margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--danger); }

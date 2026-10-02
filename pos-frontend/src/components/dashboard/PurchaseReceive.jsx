@@ -10,6 +10,7 @@ import * as XLSX from 'xlsx'
 import { productDisplayName } from '../../utils/productDisplay'
 import { destPayload, destValue, parseDestValue } from '../../utils/purchaseDestination'
 import { matchesSearch } from '../../utils/search'
+import PurchaseBulkReceive from './PurchaseBulkReceive'
 
 function sheetRowsToBulkLines(rows) {
   const out = []
@@ -68,6 +69,7 @@ export default function PurchaseReceive() {
   const [bulkMsg, setBulkMsg] = useState(null)
   const [pendingBulkLines, setPendingBulkLines] = useState([])
   const [bulkLoading, bulkErr, runBulk, setBulkErr] = useAsync()
+  const [mode, setMode] = useState('single')
 
   const productMap = useMemo(() => {
     const m = {}
@@ -405,6 +407,43 @@ export default function PurchaseReceive() {
     setPaymentStatus(L.isPaid ? 'paid' : 'unpaid')
   }
 
+  const destinationSelect = (
+    <div className="form-group">
+      <label>Destination *</label>
+      <select
+        value={destination}
+        onChange={(e) => setDestination(e.target.value)}
+        required
+      >
+        <option value="">Select destination</option>
+        <optgroup label="Warehouses">
+          {warehouses.map((w) => (
+            <option key={`wh-${w.id}`} value={destValue('WAREHOUSE', w.id)}>
+              {w.name}
+              {w.branch?.name ? ` · ${w.branch.name}` : ''}
+            </option>
+          ))}
+        </optgroup>
+        {branches.length > 0 && (
+          <optgroup label="Branches (direct)">
+            {branches.map((b) => (
+              <option key={`br-${b.id}`} value={destValue('BRANCH', b.id)}>
+                {b.name}
+                {b.location ? ` · ${b.location}` : ''}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+      {isBranchDestination && (
+        <small style={{ color: 'var(--text-muted)' }}>
+          Goes straight into branch stock — sellable at the register right away, with no
+          transfer step.
+        </small>
+      )}
+    </div>
+  )
+
   return (
     <div>
       <div className="section-header">
@@ -422,6 +461,30 @@ export default function PurchaseReceive() {
 
       {!loading && (
         <>
+          <div className="report-tabs" role="tablist" style={{ marginBottom: 16 }}>
+            <button type="button" role="tab" aria-selected={mode === 'single'}
+              className={`tab-btn${mode === 'single' ? ' active' : ''}`} onClick={() => setMode('single')}>
+              One item
+            </button>
+            <button type="button" role="tab" aria-selected={mode === 'bulk'}
+              className={`tab-btn${mode === 'bulk' ? ' active' : ''}`} onClick={() => setMode('bulk')}>
+              Several items
+            </button>
+          </div>
+
+          {mode === 'bulk' && (
+            <PurchaseBulkReceive
+              products={products}
+              suppliers={suppliers}
+              destination={destination}
+              destinationWord={destinationWord}
+              destinationSelect={destinationSelect}
+              fmt={fmt}
+              onSaved={() => load(true)}
+            />
+          )}
+
+          {mode === 'single' && (
           <div className="card" style={{ padding: 22, maxWidth: 640, borderRadius: 12, marginBottom: 22 }}>
             <h3 style={{ margin: '0 0 16px', fontSize: 16, fontWeight: 700 }}>Single receipt</h3>
             <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 12 }}>
@@ -436,40 +499,7 @@ export default function PurchaseReceive() {
               ) : null}
             </p>
             <form onSubmit={submit}>
-              <div className="form-group">
-                <label>Destination *</label>
-                <select
-                  value={destination}
-                  onChange={(e) => setDestination(e.target.value)}
-                  required
-                >
-                  <option value="">Select destination</option>
-                  <optgroup label="Warehouses">
-                    {warehouses.map((w) => (
-                      <option key={`wh-${w.id}`} value={destValue('WAREHOUSE', w.id)}>
-                        {w.name}
-                        {w.branch?.name ? ` · ${w.branch.name}` : ''}
-                      </option>
-                    ))}
-                  </optgroup>
-                  {branches.length > 0 && (
-                    <optgroup label="Branches (direct)">
-                      {branches.map((b) => (
-                        <option key={`br-${b.id}`} value={destValue('BRANCH', b.id)}>
-                          {b.name}
-                          {b.location ? ` · ${b.location}` : ''}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-                {isBranchDestination && (
-                  <small style={{ color: 'var(--text-muted)' }}>
-                    Goes straight into branch stock — sellable at the register right away, with no
-                    transfer step.
-                  </small>
-                )}
-              </div>
+              {destinationSelect}
               <div className="form-group">
                 <label>Product *</label>
                 <div
@@ -709,6 +739,7 @@ export default function PurchaseReceive() {
               </SaveBtn>
             </form>
           </div>
+          )}
 
           <input
             ref={csvRef}
@@ -734,7 +765,7 @@ export default function PurchaseReceive() {
               Upload a <strong>.csv</strong> or Excel file to load lines here (nothing is saved until you confirm).{' '}
               Each row needs <strong>quantity</strong>, <strong>supplier</strong>, and either <strong>product_id</strong> or{' '}
               <strong>barcode</strong>. Optional column: <strong>note</strong>. Row 1 is the header. Uses the{' '}
-              <strong>destination</strong> selected in <em>Single receipt</em> above.
+              <strong>destination</strong> selected above.
             </p>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
               <button type="button" className="btn btn-primary" onClick={() => csvRef.current?.click()}>
