@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import Navbar, { getInitials } from '../components/Navbar'
+import Navbar, { getInitials, ROLE_LABELS } from '../components/Navbar'
 import Modal from '../components/Modal'
 import AccountSettings from '../components/AccountSettings'
 import { usePermissions } from '../context/PermissionContext'
@@ -236,6 +236,7 @@ export default function Dashboard() {
   const useTabs = isPhone && menuItems.length <= MAX_PHONE_TABS
   const accountInTabs = useTabs && menuItems.length < MAX_PHONE_TABS
   // The app-wide Settings page may already hold a tab called "Settings".
+  const accountPlacement = useTabs ? (accountInTabs ? 'tabs' : 'header') : 'drawer'
   const accountLabel = menuItems.some(i => i.key === 'settings') ? 'Account' : 'Settings'
 
   function openPhoneTab(item) {
@@ -249,7 +250,7 @@ export default function Dashboard() {
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg)' }}>
-      <Navbar accountInTabs={accountInTabs} extra={!useTabs &&
+      <Navbar accountPlacement={accountPlacement} extra={!useTabs &&
         <button className="btn btn-ghost btn-sm btn-icon nav-menu-btn" onClick={() => setSidebarOpen(o => !o)} aria-label="Toggle menu">
           <Menu size={18} strokeWidth={2} />
         </button>
@@ -323,6 +324,19 @@ export default function Dashboard() {
                 )
               })}
             </ul>
+
+            {/* On phones the drawer holds the account; the header avatar only identifies. */}
+            {isPhone && (
+              <button type="button" className="sidebar-account"
+                onClick={() => { setSidebarOpen(false); setAccountOpen(true) }}>
+                <span className="nav-avatar">{getInitials(user?.fullName)}</span>
+                <span className="sidebar-account-info">
+                  <span className="sidebar-account-name">{user?.fullName}</span>
+                  <span className="sidebar-account-role">{ROLE_LABELS[user?.role] ?? user?.role}</span>
+                </span>
+                <SettingsIcon size={17} strokeWidth={2} className="sidebar-account-gear" />
+              </button>
+            )}
           </aside>
           </>
         )}

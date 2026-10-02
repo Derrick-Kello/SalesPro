@@ -72,7 +72,7 @@ export default function NotificationBell() {
     <div className="notif-wrap" ref={wrapRef}>
       <button
         type="button"
-        className="btn btn-ghost btn-sm btn-icon notif-btn"
+        className="nav-icon-btn notif-btn"
         onClick={() => { setOpen((o) => !o); if (!open) load() }}
         aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
         aria-expanded={open}

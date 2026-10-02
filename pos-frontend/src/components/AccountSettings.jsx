@@ -1,15 +1,17 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { KeyRound, Download, Check, LogOut } from 'lucide-react'
+import { KeyRound, Download, Check, LogOut, Coins } from 'lucide-react'
 import Modal from './Modal'
 import PasswordInput from './PasswordInput'
 import InstallGuide from './InstallGuide'
+import CurrencyPicker from './CurrencyPicker'
 import { SaveBtn } from './LoadingRow'
 import { api } from '../api/client'
 import { useAuth } from '../context/AuthContext'
 
 const TABS = [
   { key: 'password', label: 'Change password', icon: KeyRound },
+  { key: 'currency', label: 'Currency',        icon: Coins },
   { key: 'install',  label: 'Install app',     icon: Download },
 ]
 
@@ -18,7 +20,7 @@ const EMPTY = { currentPassword: '', newPassword: '', confirmPassword: '' }
 /**
  * Personal settings every signed-in user can reach from the navbar avatar
  * (or the phone tab bar), whatever their role: change their own password,
- * see how to install the app, and sign out. On phones the header has no
+ * pick the display currency, see how to install the app, and sign out. On phones the header has no
  * sign-out button, so this sheet is where it lives.
  */
 export default function AccountSettings({ onClose }) {
@@ -36,7 +38,7 @@ export default function AccountSettings({ onClose }) {
 
   return (
     <Modal title="My settings" onClose={onClose} size="lg" footer={footer}>
-      <div style={{ display: 'flex', gap: 4, borderBottom: '1.5px solid var(--border)', marginBottom: 20, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 4, borderBottom: '1.5px solid var(--border)', marginBottom: 20, overflowX: 'auto' }}>
         {TABS.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
@@ -48,7 +50,7 @@ export default function AccountSettings({ onClose }) {
               border: 'none', background: 'none', cursor: 'pointer',
               color: tab === key ? 'var(--primary)' : 'var(--text-muted)',
               borderBottom: `2px solid ${tab === key ? 'var(--primary)' : 'transparent'}`,
-              marginBottom: -1.5,
+              marginBottom: -1.5, whiteSpace: 'nowrap', flexShrink: 0,
             }}
           >
             <Icon size={15} strokeWidth={2} /> {label}
@@ -56,7 +58,9 @@ export default function AccountSettings({ onClose }) {
         ))}
       </div>
 
-      {tab === 'password' ? <ChangePassword /> : <InstallGuide />}
+      {tab === 'password' && <ChangePassword />}
+      {tab === 'currency' && <CurrencyPicker />}
+      {tab === 'install' && <InstallGuide />}
     </Modal>
   )
 }

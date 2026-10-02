@@ -1,83 +1,55 @@
-import { CloudOff, RefreshCw, TriangleAlert, Wifi } from 'lucide-react'
+import { RefreshCw, TriangleAlert, Wifi, WifiOff } from 'lucide-react'
 import useOnlineStatus from '../hooks/useOnlineStatus'
 import { useSync } from '../offline/SyncProvider'
 import { useCurrency } from '../context/CurrencyContext'
 
-const chip = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 6,
-  fontSize: 12.5,
-  fontWeight: 600,
-  padding: '5px 10px',
-  borderRadius: 999,
-  border: '1.5px solid transparent',
-  whiteSpace: 'nowrap',
-}
-
 /**
- * Connection + unsynced-sale indicator.
+ * Connection + unsynced-sale indicator, as a single icon: green Wi-Fi when
+ * online, grey when offline.
  *
- * Deliberately always visible when anything is queued: money taken at the till
- * that the server has not acknowledged is exactly the state a cashier must not
- * be able to overlook.
+ * Queued sales still get a count badge and open the queue when tapped: money
+ * taken at the till that the server has not acknowledged is exactly the state
+ * a cashier must not be able to overlook.
  */
 export default function OfflineStatus({ onOpenQueue }) {
   const online = useOnlineStatus()
   const { pending, failed, value, syncing, syncNow } = useSync()
   const { fmt } = useCurrency()
 
-  const clickable = Boolean(onOpenQueue) && (pending > 0 || failed > 0)
-
-  if (online && !pending && !failed) {
-    return (
-      <span style={{ ...chip, color: 'var(--text-muted)' }} title="Connected — sales save straight to the server">
-        <Wifi size={14} strokeWidth={2.2} /> Online
-      </span>
-    )
-  }
-
+  const queued = pending + failed
+  const clickable = Boolean(onOpenQueue) && queued > 0
   const danger = failed > 0
-  const colour = danger ? 'var(--danger)' : !online ? 'var(--warning)' : 'var(--primary)'
-  const bg = danger ? 'var(--danger-light)' : !online ? 'var(--warning-light)' : 'var(--primary-light)'
 
-  const label = []
-  if (!online) label.push('Offline')
-  if (pending) label.push(`${pending} unsynced`)
-  if (failed) label.push(`${failed} need${failed === 1 ? 's' : ''} attention`)
+  const Icon = danger ? TriangleAlert : online ? Wifi : WifiOff
+  const colour = danger ? 'var(--danger)' : online ? 'var(--success)' : 'var(--text-light)'
 
-  // On a phone the full sentence would overflow the navbar, so it collapses to
-  // the counts. Both render; CSS picks one, so nothing is lost either way.
-  const compact = [pending || null, failed ? `!${failed}` : null].filter(Boolean).join(' ')
+  const status = []
+  status.push(online ? 'Online: sales save straight to the server' : 'Offline: sales are saved on this device')
+  if (pending) status.push(`${pending} sale(s) worth ${fmt(value)} not yet on the server`)
+  if (failed) status.push(`${failed} need${failed === 1 ? 's' : ''} attention`)
+  const label = status.join('. ')
 
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+    <span className="conn-status">
       <button
         type="button"
+        className="nav-icon-btn conn-btn"
         onClick={clickable ? onOpenQueue : undefined}
-        title={
-          pending
-            ? `${pending} sale(s) worth ${fmt(value)} saved on this device, not yet on the server`
-            : 'Working offline — sales are saved on this device'
-        }
-        style={{
-          ...chip,
-          color: colour,
-          background: bg,
-          borderColor: colour,
-          cursor: clickable ? 'pointer' : 'default',
-          fontFamily: 'inherit',
-        }}
+        title={label}
+        aria-label={label}
+        style={{ color: colour, cursor: clickable ? 'pointer' : 'default' }}
       >
-        {danger ? <TriangleAlert size={14} strokeWidth={2.2} /> : <CloudOff size={14} strokeWidth={2.2} />}
-        <span className="offline-chip-full">{label.join(' · ')}</span>
-        {compact && <span className="offline-chip-compact">{compact}</span>}
+        <Icon size={18} strokeWidth={2.2} />
+        {queued > 0 && (
+          <span className={`nav-icon-badge${danger ? ' danger' : ''}`}>{queued > 99 ? '99+' : queued}</span>
+        )}
       </button>
 
-      {online && (pending > 0 || failed > 0) && (
+      {/* Phones reach Sync now from the queue sheet instead. */}
+      {online && queued > 0 && (
         <button
           type="button"
-          className="btn btn-ghost btn-sm"
+          className="btn btn-ghost btn-sm conn-sync"
           onClick={syncNow}
           disabled={syncing}
           title="Push queued sales to the server now"

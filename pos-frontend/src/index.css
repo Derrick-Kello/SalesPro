@@ -2226,8 +2226,6 @@ input, textarea, [contenteditable], .data-table, .receipt-print {
 .install-btn:active { transform: scale(0.96); }
 .install-btn:hover { background: var(--blue-mid); }
 
-/* Compact form of the offline chip is phone-only. */
-.offline-chip-compact { display: none; }
 
 /* ── Update bar ── */
 .pwa-update-bar {
@@ -2315,16 +2313,11 @@ input, textarea, [contenteditable], .data-table, .receipt-print {
   .install-btn-label { display: none; }
   .install-btn { padding: 8px; border-radius: 50%; }
 
-  /* Selects shrink to their icon + value rather than disappearing. */
-  .nav-links select { max-width: 104px; font-size: 12.5px; padding: 5px 6px; }
 
   /* Sign-out collapses to its icon; aria-label keeps it announced. */
   .nav-signout-label { display: none; }
   .nav-signout { padding: 9px 11px; }
 
-  /* Offline chip shows counts only — tapping still opens the full queue. */
-  .offline-chip-full { display: none; }
-  .offline-chip-compact { display: inline; }
 
   /* —— Bottom sheet modals —— */
   .modal-content {
@@ -2362,7 +2355,7 @@ input, textarea, [contenteditable], .data-table, .receipt-print {
 @media (max-width: 480px) {
   /* Brand shrinks to its mark; the icon still identifies the app. */
   .nav-brand-label { display: none; }
-  .nav-links select { max-width: 84px; }
+  .nav-branch select { max-width: 116px; }
   .navbar {
     padding-left: max(12px, var(--safe-left));
     padding-right: max(12px, var(--safe-right));
@@ -2842,11 +2835,133 @@ body:has(.phone-tabbar) .pwa-update-bar {
 /* Sign out sits at the start of the My settings footer. */
 .account-signout { margin-right: auto; color: var(--danger); }
 
-/* Phone header: the avatar alone opens My settings (which holds sign out),
-   and disappears when the tab bar already has a Settings tab. */
+/* ═══════════════ HEADER LAYOUT ═══════════════
+   Brand on the left, branch picker in the middle, status icons and the
+   account on the right. */
+.nav-start { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.nav-center { flex: 1; min-width: 0; display: flex; justify-content: center; padding: 0 12px; }
+
+.nav-branch { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-muted); }
+.nav-branch select {
+  min-width: 0;
+  max-width: 220px;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.nav-cluster { display: flex; align-items: center; gap: 6px; }
+
+.nav-icon-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--t);
+}
+.nav-icon-btn:hover { background: var(--surface2); }
+.nav-icon-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: white;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+}
+.nav-icon-badge.danger { background: var(--danger); }
+
+.conn-status { display: inline-flex; align-items: center; gap: 6px; }
+.nav-user-static { padding: 2px; cursor: default; }
+
+/* Account row at the foot of the phone drawer. */
+.sidebar-account {
+  margin-top: auto;
+  margin-inline: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 10px;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.sidebar-account-info { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
+.sidebar-account-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-account-role { font-size: 12px; color: var(--text-muted); }
+.sidebar-account-gear { color: var(--text-muted); flex-shrink: 0; }
+
+/* Shared choice list (currency picker). */
+.choice-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.choice-list li + li { border-top: 1px solid var(--border); }
+.choice-list button {
+  width: 100%;
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  border: none;
+  background: var(--surface);
+  font-family: inherit;
+  font-size: 14.5px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.choice-list button:hover { background: var(--surface2); }
+.choice-list button.selected { background: var(--primary-light); }
+.choice-symbol { min-width: 38px; font-weight: 700; color: var(--text-muted); }
+.choice-label { flex: 1; font-weight: 500; }
+.choice-meta { font-size: 12.5px; color: var(--text-muted); }
+.choice-check { color: var(--primary); }
+
+/* ═══════════════ PHONE HEADER ═══════════════ */
 @media (max-width: 768px) {
+  .nav-start { gap: 6px; }
+  .nav-center { padding: 0 6px; }
+  .nav-branch > svg { display: none; }
+  .nav-branch select { max-width: 150px; padding: 6px 12px; }
+
+  /* Status icons and the account share one rounded capsule. */
+  .nav-cluster {
+    gap: 0;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 25px;
+    background: var(--surface);
+  }
+  .nav-cluster .nav-icon-btn { width: 34px; height: 34px; }
+  .nav-cluster .nav-avatar { width: 30px; height: 30px; font-size: 11px; }
+  .nav-cluster .nav-user-btn { padding: 2px; border-radius: 50%; }
+  .nav-cluster .nav-user-static { padding: 2px; }
+
+  /* Sync now lives in the queue sheet; sign out lives in My settings. */
+  .conn-sync,
   .nav-user-gear,
   .nav-signout { display: none; }
-  .nav-user-btn { padding: 4px; }
-  .nav-user-btn--tabbed { display: none; }
 }

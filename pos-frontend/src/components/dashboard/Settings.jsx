@@ -13,6 +13,7 @@ import {
 import { useAlert } from '../../context/AlertContext'
 import { fmtDate } from '../../utils/dateFormat'
 import InstallGuide from '../InstallGuide'
+import CurrencyPicker from '../CurrencyPicker'
 import PasswordInput from '../PasswordInput'
 import { matchesSearch } from '../../utils/search'
 
@@ -377,11 +378,12 @@ export default function Settings() {
       </div>
 
       {/* Tabs */}
-      <div style={{ display: 'flex', gap: 0, marginBottom: 20, borderBottom: '2px solid var(--border)' }}>
+      <div style={{ display: 'flex', gap: 0, marginBottom: 20, borderBottom: '2px solid var(--border)', overflowX: 'auto' }}>
         {[
           { key: 'users', label: 'Users & Permissions' },
           { key: 'custom-roles', label: 'Custom Roles' },
           { key: 'role-defaults', label: 'Role Defaults' },
+          { key: 'currency', label: 'Currency' },
           { key: 'install', label: 'Install App' },
         ].map(t => (
           <button key={t.key} onClick={() => setTab(t.key)} style={{
@@ -392,6 +394,14 @@ export default function Settings() {
           }}>{t.label}</button>
         ))}
       </div>
+
+      {/* ── Currency Tab ── */}
+      {tab === 'currency' && (
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 24, maxWidth: 520 }}>
+          <h3 style={{ margin: '0 0 4px', fontSize: 16 }}>Display currency</h3>
+          <CurrencyPicker />
+        </div>
+      )}
 
       {/* ── Install App Tab ──────────────────────────────────────────────── */}
       {tab === 'install' && (
