@@ -549,6 +549,250 @@ router.post("/", async (req, res) => {
   }
 });
 
+const lineKey = (productId, tagId) => `${productId}:${tagId ?? ""}`;
+
+/**
+ * Edit a recorded sale: its lines (add, remove, quantity, price), discount,
+ * tax, shipping, customer, payment method and the amount paid so far.
+ * Only the stock difference moves at the sale's branch, loyalty points follow
+ * the new total, and the status is worked out again from what is paid.
+ * The cashier, branch and date stay as they are (the date has its own action).
+ */
+router.put("/:id/edit", checkPermission("sales.edit"), async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ error: "Invalid sale id" });
+
+  const { items, discount, tax, shipping, customerId, paymentMethod, amountPaid } = req.body || {};
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: "A sale needs at least one item. Cancel it instead to undo it." });
+  }
+
+  try {
+    const sale = await prisma.sale.findUnique({
+      where: { id },
+      include: { saleItems: true, payment: true },
+    });
+    if (!sale) return res.status(404).json({ error: "Sale not found" });
+    if (!canTouchSale(req.user, sale)) return res.status(403).json({ error: "This sale belongs to another branch" });
+    if (sale.status !== "COMPLETED" && sale.status !== "PARTIALLY_PAID") {
+      return res.status(400).json({ error: "Only completed or partially paid sales can be edited" });
+    }
+    if (!sale.branchId) return res.status(400).json({ error: "This sale has no branch, so its stock cannot be adjusted" });
+
+    const productIds = [...new Set(items.map((i) => parseInt(i.productId, 10)))];
+    if (productIds.some((pid) => !Number.isFinite(pid) || pid <= 0)) {
+      return res.status(400).json({ error: "Each line needs a product" });
+    }
+    const products = await prisma.product.findMany({ where: { id: { in: productIds } } });
+    const assignments = await prisma.productTag.findMany({ where: { productId: { in: productIds } } });
+    const assignsByPid = {};
+    for (const a of assignments) (assignsByPid[a.productId] ||= []).push(a);
+
+    // Same pricing and tag rules as checkout. A line kept from the original
+    // sale keeps its recorded catalog price, so markup history stays true.
+    const originalByKey = new Map(sale.saleItems.map((si) => [lineKey(si.productId, si.tagId), si]));
+    const newLines = [];
+    const seen = new Set();
+    for (const item of items) {
+      const productId = parseInt(item.productId, 10);
+      const product = products.find((p) => p.id === productId);
+      if (!product) return res.status(404).json({ error: `Product ID ${productId} not found` });
+      const quantity = parseInt(item.quantity, 10);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        return res.status(400).json({ error: `${product.name}: quantity must be a positive whole number` });
+      }
+      const tagParsed = item.tagId != null && item.tagId !== "" ? parseInt(item.tagId, 10) : null;
+      const tagId = Number.isFinite(tagParsed) ? tagParsed : null;
+      const key = lineKey(productId, tagId);
+      if (seen.has(key)) return res.status(400).json({ error: `${product.name} is listed twice. Combine the lines.` });
+      seen.add(key);
+
+      const original = originalByKey.get(key);
+      // Kept lines were valid when sold; only new tag picks are checked again.
+      if (!original) assertTagSellable(assignsByPid[productId] || [], tagId, quantity, product.name);
+
+      const { unitPrice, catalogUnitPrice } = resolveSaleLinePricing(item, product);
+      newLines.push({
+        productId,
+        tagId,
+        quantity,
+        unitPrice,
+        catalogUnitPrice: original?.catalogUnitPrice ?? catalogUnitPrice,
+        subtotal: roundMoney(unitPrice * quantity),
+        name: product.name,
+      });
+    }
+
+    const totalAmount = roundMoney(newLines.reduce((sum, l) => sum + l.subtotal, 0));
+    const discountAmount = discount !== undefined ? roundMoney(parseFloat(discount) || 0) : sale.discount;
+    const taxAmount = tax !== undefined ? roundMoney(parseFloat(tax) || 0) : sale.tax;
+    const shippingAmount = shipping !== undefined ? roundMoney(parseFloat(shipping) || 0) : sale.shipping;
+    if ([discountAmount, taxAmount, shippingAmount].some((n) => n < 0)) {
+      return res.status(400).json({ error: "Discount, tax and shipping cannot be negative" });
+    }
+    const grandTotal = roundMoney(Math.max(0, totalAmount - discountAmount + taxAmount + shippingAmount));
+
+    const method = paymentMethod || sale.payment?.method;
+    if (!method) return res.status(400).json({ error: "Payment method is required" });
+    const wasPaystack = sale.payment?.method === "PAYSTACK";
+    if (wasPaystack && (method !== "PAYSTACK" || Math.abs(grandTotal - roundMoney(sale.grandTotal)) > FULL_PAY_TOL)) {
+      return res.status(400).json({ error: "This sale was paid through Paystack, so its total and payment method cannot change" });
+    }
+    if (!wasPaystack && method === "PAYSTACK") {
+      return res.status(400).json({ error: "A sale cannot be switched to Paystack after checkout" });
+    }
+
+    let paid = amountPaid !== undefined && amountPaid !== ""
+      ? roundMoney(parseFloat(amountPaid))
+      : roundMoney(sale.payment?.amountPaid ?? 0);
+    if (!Number.isFinite(paid) || paid < 0) return res.status(400).json({ error: "Amount paid cannot be negative" });
+    if (paid > grandTotal + FULL_PAY_TOL) {
+      return res.status(400).json({ error: `Amount paid (${paid.toFixed(2)}) is more than the new total (${grandTotal.toFixed(2)})` });
+    }
+    if (paid <= FULL_PAY_TOL && grandTotal > FULL_PAY_TOL) {
+      return res.status(400).json({ error: "Enter the amount paid so far. It must be more than zero." });
+    }
+    const status = grandTotal - paid <= FULL_PAY_TOL ? "COMPLETED" : "PARTIALLY_PAID";
+    if (status === "COMPLETED") paid = grandTotal;
+
+    const newCustomerId = customerId !== undefined
+      ? (customerId === null || customerId === "" ? null : parseInt(customerId, 10))
+      : sale.customerId;
+    if (newCustomerId != null) {
+      const c = await prisma.customer.findUnique({ where: { id: newCustomerId }, select: { id: true } });
+      if (!c) return res.status(400).json({ error: "Customer not found" });
+    }
+
+    // Stock moves by the difference per product/tag: more sold takes from the
+    // branch, less sold (or a removed line) goes back on the shelf.
+    const deltas = new Map();
+    for (const si of sale.saleItems) {
+      const k = lineKey(si.productId, si.tagId);
+      deltas.set(k, { productId: si.productId, tagId: si.tagId, delta: -si.quantity });
+    }
+    for (const l of newLines) {
+      const k = lineKey(l.productId, l.tagId);
+      const d = deltas.get(k) || { productId: l.productId, tagId: l.tagId, delta: 0 };
+      d.delta += l.quantity;
+      deltas.set(k, d);
+    }
+    const needByProduct = new Map();
+    for (const d of deltas.values()) {
+      needByProduct.set(d.productId, (needByProduct.get(d.productId) || 0) + d.delta);
+    }
+
+    await prisma.$transaction(async (tx) => {
+      for (const [productId, need] of needByProduct) {
+        if (need <= 0) continue;
+        const inv = await tx.branchInventory.findUnique({
+          where: { branchId_productId: { branchId: sale.branchId, productId } },
+        });
+        if (!inv || inv.quantity < need) {
+          const name = newLines.find((l) => l.productId === productId)?.name || `Product ${productId}`;
+          const err = new Error(`Not enough stock for ${name}: ${need} more needed, ${inv?.quantity ?? 0} at this branch`);
+          err.status = 400;
+          throw err;
+        }
+      }
+      // Tag-tracked lines that grew need the extra pieces under that tag too.
+      for (const d of deltas.values()) {
+        if (d.delta <= 0 || !d.tagId) continue;
+        const row = await tx.productTag.findUnique({
+          where: { productId_tagId: { productId: d.productId, tagId: d.tagId } },
+          include: { tag: { select: { name: true } } },
+        });
+        if (row && row.quantity != null && row.quantity < d.delta) {
+          const name = newLines.find((l) => l.productId === d.productId)?.name || `Product ${d.productId}`;
+          const err = new Error(`Not enough stock for "${row.tag?.name ?? "tag"}" under ${name}: ${d.delta} more needed, ${row.quantity} left`);
+          err.status = 400;
+          throw err;
+        }
+      }
+      for (const [productId, need] of needByProduct) {
+        if (need === 0) continue;
+        await tx.branchInventory.upsert({
+          where: { branchId_productId: { branchId: sale.branchId, productId } },
+          update: { quantity: { decrement: need } },
+          create: { branchId: sale.branchId, productId, quantity: -need },
+        });
+      }
+      for (const d of deltas.values()) {
+        if (d.delta > 0) await decrementTrackedTagQty(tx, d.productId, d.tagId, d.delta);
+        if (d.delta < 0) await incrementTrackedTagQty(tx, d.productId, d.tagId, -d.delta);
+      }
+
+      // Loyalty points were earned on the old total; move them to the new one.
+      const oldPoints = Math.floor(sale.grandTotal);
+      const newPoints = Math.floor(grandTotal);
+      if (sale.customerId && (sale.customerId !== newCustomerId || oldPoints !== newPoints)) {
+        const c = await tx.customer.findUnique({ where: { id: sale.customerId }, select: { loyaltyPoints: true } });
+        if (c) {
+          await tx.customer.update({
+            where: { id: sale.customerId },
+            data: { loyaltyPoints: Math.max(0, c.loyaltyPoints - oldPoints) },
+          });
+        }
+      }
+      if (newCustomerId && (sale.customerId !== newCustomerId || oldPoints !== newPoints)) {
+        await tx.customer.update({ where: { id: newCustomerId }, data: { loyaltyPoints: { increment: newPoints } } });
+      }
+
+      await tx.saleItem.deleteMany({ where: { saleId: id } });
+      await tx.sale.update({
+        where: { id },
+        data: {
+          customerId: newCustomerId,
+          totalAmount,
+          discount: discountAmount,
+          tax: taxAmount,
+          shipping: shippingAmount,
+          grandTotal,
+          status,
+          saleItems: {
+            create: newLines.map(({ name, ...l }) => l),
+          },
+        },
+      });
+      if (sale.payment) {
+        await tx.payment.update({ where: { saleId: id }, data: { method, amountPaid: paid } });
+      } else {
+        await tx.payment.create({ data: { saleId: id, method, amountPaid: paid, change: 0 } });
+      }
+    }, transactionOptions);
+
+    const updated = await fetchCompleteSale(id);
+    res.json(augmentSaleJson(updated, req.user));
+    invalidate("overview-stats");
+
+    logAudit(req, {
+      action: "EDIT_SALE",
+      entity: "Sale",
+      entityId: id,
+      details: {
+        before: {
+          grandTotal: sale.grandTotal,
+          amountPaid: sale.payment?.amountPaid ?? 0,
+          status: sale.status,
+          customerId: sale.customerId,
+          lines: sale.saleItems.map((si) => ({ productId: si.productId, tagId: si.tagId, quantity: si.quantity, unitPrice: si.unitPrice })),
+        },
+        after: {
+          grandTotal,
+          amountPaid: paid,
+          status,
+          customerId: newCustomerId,
+          lines: newLines.map((l) => ({ productId: l.productId, tagId: l.tagId, quantity: l.quantity, unitPrice: l.unitPrice })),
+        },
+      },
+      branchId: sale.branchId,
+    });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    console.error("[PUT /sales/:id/edit]", err);
+    res.status(500).json({ error: "Could not update sale" });
+  }
+});
+
 // Correct sale date/time on record (does not change line prices or totals).
 // Admins always; other roles need the "sales.edit_date" permission.
 router.patch("/:id", checkPermission("sales.edit_date"), async (req, res) => {

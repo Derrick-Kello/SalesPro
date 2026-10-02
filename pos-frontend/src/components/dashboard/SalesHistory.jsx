@@ -15,6 +15,7 @@ import { TableNumberCell } from '../table/TableColumns'
 import { catalogUnitPriceForLine, saleHasMarkup, saleLineHasMarkup, saleLineHasDiscount } from '../../utils/salePricing'
 import { fmtDateTime, toDatetimeLocalValue } from '../../utils/dateFormat'
 import DateRangeFilter from '../DateRangeFilter'
+import SaleEditModal from './SaleEditModal'
 
 export default function SalesHistory() {
   const { showError } = useAlert()
@@ -39,6 +40,7 @@ export default function SalesHistory() {
   const [dateEditSaving, setDateEditSaving] = useState(false)
   const [selectedIds, setSelectedIds]  = useState(() => ([]))
   const [bulkDeleting, setBulkDeleting]= useState(false)
+  const [saleEditOpen, setSaleEditOpen] = useState(false)
 
   async function load(showFilter = false, silent = false, overrideStart, overrideEnd) {
     if (!silent) {
@@ -122,6 +124,8 @@ export default function SalesHistory() {
   // Admins always pass can(); other roles need the permission granted.
   const canRecordPayment = can('sales.record_payment')
   const canEditDate = can('sales.edit_date')
+  const canEditSale = can('sales.edit')
+  const isActiveSale = (sale) => sale.status === 'COMPLETED' || sale.status === 'PARTIALLY_PAID'
   // Cost, overhead and profit stay with the admin; everyone else sees what was bought and paid.
   const showCosts = user?.role === 'ADMIN'
 
@@ -464,6 +468,11 @@ export default function SalesHistory() {
               Change given at checkout: <strong>{fmt(detail.payment.change)}</strong>
             </p>
           )}
+          {canEditSale && isActiveSale(detail) && (
+            <button type="button" className="btn btn-primary btn-full" style={{ marginBottom: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }} onClick={() => { setDetailModal(false); setSaleEditOpen(true) }}>
+              <Pencil size={14} strokeWidth={2} /> Edit sale
+            </button>
+          )}
           {canEditDate && (
             <button type="button" className="btn btn-outline btn-full" style={{ marginBottom: 8 }} onClick={() => { setDetailModal(false); openDateEdit(detail); }}>
               Edit sale date
@@ -475,6 +484,19 @@ export default function SalesHistory() {
             </button>
           )}
         </Modal>
+      )}
+
+      {saleEditOpen && detail && (
+        <SaleEditModal
+          sale={detail}
+          onClose={() => { setSaleEditOpen(false); setDetailModal(true) }}
+          onSaved={(updated) => {
+            setDetail(updated)
+            setSaleEditOpen(false)
+            setDetailModal(true)
+            load(false, true)
+          }}
+        />
       )}
 
       {dateEditOpen && detail && (
