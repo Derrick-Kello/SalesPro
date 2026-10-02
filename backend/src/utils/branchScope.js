@@ -76,6 +76,30 @@ function resolveBranchWhere(req, fieldName = "branchId") {
   return { [fieldName]: { in: allowed } };
 }
 
+/**
+ * Which branches a report covers, as ids. Same rule as resolveBranchWhere:
+ * an admin with no filter covers everything (`branchIds: null`); anyone else
+ * covers the branch they picked if it is theirs, otherwise all their branches.
+ * `single` is set only when exactly one branch is in scope.
+ */
+function resolveReportBranches(req) {
+  const user = req?.user;
+  if (!user) return { branchIds: [-1], single: null };
+  const requested = req.query?.branchId ? parseInt(req.query.branchId, 10) : NaN;
+
+  if (user.role === "ADMIN") {
+    if (Number.isNaN(requested)) return { branchIds: null, single: null };
+    return { branchIds: [requested], single: requested };
+  }
+
+  const allowed = getUserBranchIds(user);
+  if (!Number.isNaN(requested) && allowed.includes(requested)) {
+    return { branchIds: [requested], single: requested };
+  }
+  if (allowed.length === 0) return { branchIds: [-1], single: null };
+  return { branchIds: allowed, single: allowed.length === 1 ? allowed[0] : null };
+}
+
 // Raw SQL WHERE clause snippet (e.g. ` AND "branchId" = 1` or ` AND s."branchId" IN (1, 2)`)
 function resolveBranchSqlFilter(req, fieldName = "branchId", tablePrefix = "") {
   const pfx = tablePrefix ? `${tablePrefix}.` : "";
@@ -172,6 +196,7 @@ module.exports = {
   resolveBranchId,
   resolveBranchWhere,
   resolveBranchSqlFilter,
+  resolveReportBranches,
   resolveWarehouseScope,
   resolveWarehouseWhere,
   canAccessWarehouse,

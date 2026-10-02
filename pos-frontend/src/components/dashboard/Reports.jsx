@@ -24,7 +24,6 @@ export default function Reports({ subSection = 'sales-report' }) {
   const { selectedBranchId } = useBranch()
   const { fmt, currency } = useCurrency()
   const isAdmin = user?.role === 'ADMIN'
-  const isManager = user?.role === 'MANAGER'
 
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -42,17 +41,28 @@ export default function Reports({ subSection = 'sales-report' }) {
   // therefore always see every warehouse; managers stay scoped to their branch.
   const branchPickerReport = subSection !== 'warehouse-report'
 
-  const effectiveBranchId = branchPickerReport
-    ? (isAdmin ? (reportBranchId ?? selectedBranchId) : (isManager ? user?.branchId : null))
-    : (isAdmin ? null : (isManager ? user?.branchId : null))
+  // Admins pick from every branch. Anyone else assigned to more than one branch
+  // (General Manager, supervisors) picks from their own; the server only honours
+  // a branch they are assigned to, and with none picked it covers all of them.
+  const canPickBranch = isAdmin || branches.length > 1
+  const pickedBranchId =
+    reportBranchId != null && (isAdmin || branches.some((b) => b.id === reportBranchId))
+      ? reportBranchId
+      : null
 
-  // Admins pick a branch from this list; managers only need it so exports can
-  // name their branch (the picker below stays admin-only).
+  // Non-admins send no branch unless they pick one: the server then covers every
+  // branch they are assigned to, the same way an admin's "All branches" works.
+  const effectiveBranchId = branchPickerReport
+    ? (isAdmin ? (reportBranchId ?? selectedBranchId) : pickedBranchId)
+    : null
+
+  // The picker list, which also lets exports name the branch.
   useEffect(() => {
-    if (isAdmin || isManager) {
-      api.get('/branches').then(setBranches).catch(() => {})
-    }
-  }, [isAdmin, isManager])
+    if (!user) return
+    api.get(isAdmin ? '/branches' : '/branches?assignedOnly=true')
+      .then((br) => setBranches(Array.isArray(br) ? br : []))
+      .catch(() => {})
+  }, [isAdmin, user?.id])
 
   useEffect(() => {
     if (subSection === 'warehouse-report') {
@@ -144,7 +154,7 @@ export default function Reports({ subSection = 'sales-report' }) {
   function currentModel(layout = 'both') {
     const branchLabel = effectiveBranchId
       ? (branches.find(b => b.id === effectiveBranchId)?.name ?? `Branch #${effectiveBranchId}`)
-      : 'All branches'
+      : (isAdmin ? 'All branches' : branches.length === 1 ? branches[0].name : 'All my branches')
     const warehouseLabel = reportWarehouseId
       ? (warehouses.find(w => w.id === reportWarehouseId)?.name ?? `Warehouse #${reportWarehouseId}`)
       : 'All warehouses'
@@ -196,13 +206,13 @@ export default function Reports({ subSection = 'sales-report' }) {
           <RefreshButton onRefresh={() => loadWithDates(startDate, endDate, { silent: true })} />
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          {isAdmin && branchPickerReport && branches.length > 0 && (
+          {canPickBranch && branchPickerReport && branches.length > 0 && (
             <select
-              value={reportBranchId ?? ''}
+              value={(isAdmin ? reportBranchId : pickedBranchId) ?? ''}
               onChange={e => setReportBranchId(e.target.value ? parseInt(e.target.value) : null)}
               style={{ minWidth: 140 }}
             >
-              <option value="">All Branches</option>
+              <option value="">{isAdmin ? 'All Branches' : 'All my branches'}</option>
               {branches.filter(b => b.isActive).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
           )}

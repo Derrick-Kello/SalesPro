@@ -3,9 +3,9 @@ const prisma = require("../prisma/client");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const cache = require("../cache");
 const {
-  resolveBranchId,
   resolveBranchWhere,
   resolveBranchSqlFilter,
+  resolveReportBranches,
   getUserBranchIds,
   resolveWarehouseScope,
 } = require("../utils/branchScope");
@@ -48,7 +48,7 @@ function prismaExpenseDateClause(startDate, endDate) {
 }
 
 /** Invoiced sales = full or partial checkout (COGS/discount/shipping totals; inventory already moved). */
-function profitLossRevenueSalePredicates(startDate, endDate, branchId) {
+function profitLossRevenueSalePredicates(startDate, endDate, branchIds) {
   const predicates = [`s.status IN ('COMPLETED','PARTIALLY_PAID')`];
   const binds = [];
   let p = 1;
@@ -64,17 +64,18 @@ function profitLossRevenueSalePredicates(startDate, endDate, branchId) {
     binds.push(ed);
     p++;
   }
-  if (branchId !== undefined && branchId !== null) {
-    predicates.push(`s."branchId" = $${p}`);
-    binds.push(parseInt(branchId, 10));
+  if (branchIds) {
+    predicates.push(`s."branchId" = ANY($${p}::int[])`);
+    binds.push(branchIds);
     p++;
   }
   return { predicates, binds };
 }
 
 /** COGS from completed sales; date filters match GET /sales semantics. */
-async function queryProfitLossCogs(startDate, endDate, branchId) {
-  const { predicates, binds } = profitLossRevenueSalePredicates(startDate, endDate, branchId);
+/** `branchIds` null means every branch. */
+async function queryProfitLossCogs(startDate, endDate, branchIds) {
+  const { predicates, binds } = profitLossRevenueSalePredicates(startDate, endDate, branchIds);
   const sql = `
         SELECT
           COALESCE(SUM(si.quantity * (COALESCE(p."costPrice", 0) + COALESCE(p."costPriceExpenses", 0))), 0)::float AS "cogs",
@@ -89,8 +90,9 @@ async function queryProfitLossCogs(startDate, endDate, branchId) {
 }
 
 /** Sum discount + shipping straight from `sales` (matches list UI / avoids Prisma _sum quirks on Float). */
-async function queryProfitLossDiscountShippingTotals(startDate, endDate, branchId) {
-  const { predicates, binds } = profitLossRevenueSalePredicates(startDate, endDate, branchId);
+/** `branchIds` null means every branch. */
+async function queryProfitLossDiscountShippingTotals(startDate, endDate, branchIds) {
+  const { predicates, binds } = profitLossRevenueSalePredicates(startDate, endDate, branchIds);
   const rows = await prisma.$queryRawUnsafe(
     `
     SELECT COALESCE(SUM(s.discount), 0)::float AS "discount",
@@ -107,8 +109,9 @@ async function queryProfitLossDiscountShippingTotals(startDate, endDate, branchI
   };
 }
 
-async function queryProfitLossDiscountShippingByBranch(startDate, endDate, branchId) {
-  const { predicates, binds } = profitLossRevenueSalePredicates(startDate, endDate, branchId);
+/** `branchIds` null means every branch. */
+async function queryProfitLossDiscountShippingByBranch(startDate, endDate, branchIds) {
+  const { predicates, binds } = profitLossRevenueSalePredicates(startDate, endDate, branchIds);
   const rows = await prisma.$queryRawUnsafe(
     `
     SELECT s."branchId" AS "branchId",
@@ -129,7 +132,8 @@ async function queryProfitLossDiscountShippingByBranch(startDate, endDate, branc
 }
 
 /** Money still owed on partial checkouts — not yet received as cash card on P&amp;L. */
-async function queryProfitLossPartialOutstanding(startDate, endDate, branchId) {
+/** `branchIds` null means every branch. */
+async function queryProfitLossPartialOutstanding(startDate, endDate, branchIds) {
   const predicates = [`s.status = 'PARTIALLY_PAID'`];
   const binds = [];
   let p = 1;
@@ -145,9 +149,9 @@ async function queryProfitLossPartialOutstanding(startDate, endDate, branchId) {
     binds.push(ed);
     p++;
   }
-  if (branchId !== undefined && branchId !== null) {
-    predicates.push(`s."branchId" = $${p}`);
-    binds.push(parseInt(branchId, 10));
+  if (branchIds) {
+    predicates.push(`s."branchId" = ANY($${p}::int[])`);
+    binds.push(branchIds);
     p++;
   }
   const rows = await prisma.$queryRawUnsafe(
@@ -372,10 +376,11 @@ router.get("/overview-stats", authenticate, (req, res) => {
 });
 
 // ── Profit & Loss (date range + branch; not cached) ──────────────────────────
-router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
+router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
-    const branchId = resolveBranchId(req);
+    // Every figure covers the same branches, so a multi-branch user's totals add up.
+    const { branchIds, single: branchId } = resolveReportBranches(req);
     const seeShipping = await canSeeShipping(req);
 
     const saleBranch = resolveBranchWhere(req, "branchId");
@@ -425,8 +430,8 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
         _sum: { grandTotal: true },
         _count: { id: true },
       }),
-      queryProfitLossDiscountShippingTotals(startDate, endDate, branchId),
-      queryProfitLossDiscountShippingByBranch(startDate, endDate, branchId),
+      queryProfitLossDiscountShippingTotals(startDate, endDate, branchIds),
+      queryProfitLossDiscountShippingByBranch(startDate, endDate, branchIds),
       prisma.sale.aggregate({
         where: saleWhereRefunded,
         _sum: { grandTotal: true, shipping: true },
@@ -469,8 +474,8 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
             _sum: { amount: true },
           })
         : Promise.resolve({ _sum: { amount: null } }),
-      queryProfitLossCogs(startDate, endDate, branchId),
-      queryProfitLossPartialOutstanding(startDate, endDate, branchId),
+      queryProfitLossCogs(startDate, endDate, branchIds),
+      queryProfitLossPartialOutstanding(startDate, endDate, branchIds),
       prisma.sale.count({ where: saleWhereFullPaid }),
     ]);
 
@@ -555,7 +560,7 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
 });
 
 // ── Shipping report (its own account; never part of profit) ──────────────────
-router.get("/shipping", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("shipping.view"), async (req, res) => {
+router.get("/shipping", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), checkPermission("shipping.view"), async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
     const branchWhere = resolveBranchWhere(req, "branchId");
@@ -604,7 +609,7 @@ router.get("/shipping", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
 });
 
 // ── Daily report ─────────────────────────────────────────────────────────────
-router.get("/daily", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
+router.get("/daily", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
     const branchWhere = resolveBranchWhere(req, "branchId");
     const branchFilter = resolveBranchSqlFilter(req, "branchId", "s");
@@ -640,7 +645,7 @@ router.get("/daily", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER
 });
 
 // ── Weekly report ─────────────────────────────────────────────────────────────
-router.get("/weekly", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
+router.get("/weekly", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
     const branchWhere = resolveBranchWhere(req, "branchId");
     const branchFilter = resolveBranchSqlFilter(req, "branchId");
@@ -674,7 +679,7 @@ router.get("/weekly", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGE
 });
 
 // ── Product performance ───────────────────────────────────────────────────────
-router.get("/products", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
+router.get("/products", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
     const branchFilter = resolveBranchSqlFilter(req, "branchId", "s");
     const { startDate, endDate } = req.query;
@@ -705,7 +710,7 @@ router.get("/products", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
 });
 
 // ── Cashier performance ───────────────────────────────────────────────────────
-router.get("/cashiers", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
+router.get("/cashiers", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
     const branchFilter = resolveBranchSqlFilter(req, "branchId", "s");
     const { startDate, endDate } = req.query;
@@ -729,7 +734,7 @@ router.get("/cashiers", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
 });
 
 // ── Inventory report ──────────────────────────────────────────────────────────
-router.get("/inventory", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
+router.get("/inventory", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
     const where = resolveBranchWhere(req, "branchId");
 
@@ -752,9 +757,10 @@ router.get("/inventory", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
 });
 
 // ── Branches report (outlet profile + stock + trading in period) ─────────────
-router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
+router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
-    const scopeBranchId = resolveBranchId(req);
+    // Set only when one branch is in scope; a multi-branch user with no filter gets all of theirs.
+    const { single: scopeBranchId } = resolveReportBranches(req);
     const seeShipping = await canSeeShipping(req);
     const { startDate, endDate } = req.query;
 
@@ -865,12 +871,15 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         where:
           scopeBranchId !== undefined && scopeBranchId !== null
             ? { branchId: scopeBranchId }
-            : { OR: [{ branchId: { in: branchIds } }, { branchId: null }] },
+            : req.user.role === "ADMIN"
+              ? { OR: [{ branchId: { in: branchIds } }, { branchId: null }] }
+              : { branchId: { in: branchIds } },
         select: { id: true, fullName: true, username: true, role: true, isActive: true, branchId: true },
         orderBy: [{ role: "asc" }, { fullName: "asc" }],
       }),
       prisma.warehouse.groupBy({
         by: ["branchId"],
+        // Shared warehouses (no branch) count for everyone, as in resolveWarehouseScope
         where:
           scopeBranchId !== undefined && scopeBranchId !== null
             ? { branchId: scopeBranchId }
@@ -1027,7 +1036,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
 });
 
 // ── Warehouse report (warehouse_inventory + transfer economics + history) ──
-router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), async (req, res) => {
+router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
     const warehouseIdParam =
       req.query.warehouseId != null && req.query.warehouseId !== ""
