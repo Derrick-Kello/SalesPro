@@ -498,7 +498,7 @@ router.get("/", async (req, res) => {
   }
 });
 
-router.delete("/:id", authorize("ADMIN"), checkPermission("transfers.delete"), async (req, res) => {
+router.delete("/:id", checkPermission("transfers.delete"), async (req, res) => {
   try {
     const transfer = await prisma.stockTransfer.findUnique({
       where: { id: parseInt(req.params.id, 10) },
