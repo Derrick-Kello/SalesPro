@@ -647,7 +647,7 @@ router.put("/:id/edit", checkPermission("sales.edit"), async (req, res) => {
       : roundMoney(sale.payment?.amountPaid ?? 0);
     if (!Number.isFinite(paid) || paid < 0) return res.status(400).json({ error: "Amount paid cannot be negative" });
     if (paid > grandTotal + FULL_PAY_TOL) {
-      return res.status(400).json({ error: `Amount paid (${paid.toFixed(2)}) is more than the new total (${grandTotal.toFixed(2)})` });
+      return res.status(400).json({ error: `Amount paid (${paid.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) is more than the new total (${grandTotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})` });
     }
     if (paid <= FULL_PAY_TOL && grandTotal > FULL_PAY_TOL) {
       return res.status(400).json({ error: "Enter the amount paid so far. It must be more than zero." });

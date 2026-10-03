@@ -111,7 +111,7 @@ export default function UserReportSection({ data, fmt }) {
           <h3 style={{ marginBottom: 16 }}>Revenue by user{filtered.length > 12 ? ' (top 12)' : ''}</h3>
           <ResponsiveContainer width="100%" height={Math.max(240, chartData.length * 34)}>
             <BarChart data={chartData} layout="vertical" margin={{ left: 24, right: 16 }}>
-              <XAxis type="number" tick={{ fontSize: 11 }} />
+              <XAxis type="number" tickFormatter={(v) => Number(v).toLocaleString('en-US')} tick={{ fontSize: 11 }} />
               <YAxis type="category" dataKey="name" width={130} tick={{ fontSize: 11 }} />
               <Tooltip formatter={(v) => fmt(v)} />
               <Bar dataKey="revenue" name="Revenue" fill="var(--primary)" radius={[0, 4, 4, 0]} />

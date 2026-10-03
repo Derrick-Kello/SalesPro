@@ -203,7 +203,7 @@ router.post("/:month/transfers", authorize(...MANAGERS), checkPermission("overhe
     const from = summary.rows.find((r) => r.categoryId === fromCategoryId);
     if (!summary.rows.some((r) => r.categoryId === toCategoryId) || !from) throw httpError(404, "Category not found");
     if (amount > from.remaining + TOL) {
-      throw httpError(400, `${from.categoryName} only has ${Math.max(0, from.remaining).toFixed(2)} unspent to move`);
+      throw httpError(400, `${from.categoryName} only has ${Math.max(0, from.remaining).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} unspent to move`);
     }
 
     const record = await ensureMonth(month, req.user.id);
@@ -299,7 +299,7 @@ router.post("/fundings/:id/repay", authorize(...MANAGERS), checkPermission("over
     if (f.kind !== "LOAN") throw httpError(400, "Only loans are repaid");
     const amount = positiveAmount(req.body.amount);
     const owed = roundMoney(f.amount - f.repaidAmount);
-    if (amount > owed + TOL) throw httpError(400, `Only ${owed.toFixed(2)} is still owed on this loan`);
+    if (amount > owed + TOL) throw httpError(400, `Only ${owed.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} is still owed on this loan`);
     const repaidAmount = roundMoney(f.repaidAmount + amount);
     await prisma.overheadFunding.update({
       where: { id },

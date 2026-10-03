@@ -15,6 +15,12 @@ const CURRENCIES = [
 
 const DEFAULT = CURRENCIES[0]
 
+// Thousands separators and two decimals: 305945.8 -> "305,945.80". Pinned to
+// en-US so the separator is a comma whatever the device locale is.
+export function formatAmount(n) {
+  return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
 const CurrencyContext = createContext(null)
 
 export function CurrencyProvider({ children }) {
@@ -31,7 +37,7 @@ export function CurrencyProvider({ children }) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(found))
   }
 
-  const fmt = (n) => `${currency.symbol}${(Number(n) || 0).toFixed(2)}`
+  const fmt = (n) => `${currency.symbol}${formatAmount(n)}`
 
   return (
     <CurrencyContext.Provider value={{ currency, setCurrency, currencies: CURRENCIES, fmt }}>

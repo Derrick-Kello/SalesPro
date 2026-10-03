@@ -62,7 +62,7 @@ export default function PaymentsReportSection({ data, fmt }) {
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={chartData}>
               <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} />
+              <YAxis tickFormatter={(v) => Number(v).toLocaleString('en-US')} tick={{ fontSize: 11 }} />
               <Tooltip formatter={(v) => fmt(v)} />
               <Bar dataKey="revenue" name="Revenue" fill="var(--primary)" radius={[4, 4, 0, 0]} />
             </BarChart>

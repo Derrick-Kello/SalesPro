@@ -214,7 +214,7 @@ export default function Overview() {
             <ResponsiveContainer width="100%" height={220}>
               <BarChart data={weeklyData} margin={{ top: 0, right: 8, left: -10, bottom: 0 }}>
                 <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
+                <YAxis tickFormatter={(v) => Number(v).toLocaleString('en-US')} tick={{ fontSize: 11 }} />
                 <Tooltip formatter={v => fmt(v)} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="sales"    name="Sales"    fill="var(--primary)" radius={[4,4,0,0]} />
