@@ -5,6 +5,8 @@ const PERMISSION_GROUPS = [
     group: "Dashboard",
     permissions: [
       { key: "dashboard.view", label: "View Dashboard Overview" },
+      { key: "branch_dashboard.view", label: "View Branch Dashboard (targets & performance)" },
+      { key: "branch_budgets.manage", label: "Set Branch Budgets (overhead & sales targets)" },
     ],
   },
   {
@@ -147,6 +149,8 @@ const BUILT_IN_ROLES = ["ADMIN", "BRANCH_MANAGER", "MANAGER", "CASHIER"];
 const ROLE_DEFAULTS = {
   BRANCH_MANAGER: {
     "dashboard.view": true,
+    "branch_dashboard.view": true,
+    "branch_budgets.manage": false,
     "products.view": true,
     "products.create": true,
     "products.edit": true,
@@ -205,6 +209,8 @@ const ROLE_DEFAULTS = {
   },
   MANAGER: {
     "dashboard.view": true,
+    "branch_dashboard.view": true,
+    "branch_budgets.manage": false,
     "products.view": true,
     "products.create": true,
     "products.edit": true,
@@ -263,6 +269,8 @@ const ROLE_DEFAULTS = {
   },
   CASHIER: {
     "dashboard.view": false,
+    "branch_dashboard.view": false,
+    "branch_budgets.manage": false,
     "products.view": true,
     "products.create": false,
     "products.edit": false,

@@ -37,6 +37,7 @@ model Branch {
   shippingExpenses ShippingExpense[]
   salaryEmployees  SalaryEmployee[]
   customers        Customer[]
+  budgets          BranchBudget[]
   createdBy       User?             @relation("BranchCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@map("branches")
@@ -516,6 +517,29 @@ model ShippingExpense {
 
   @@index([date])
   @@map("shipping_expenses")
+}
+
+// ── Branch budgets ────────────────────────────────────────────────────────────
+// What a branch should reach in a month: the overhead it must bring in to pay
+// its own running costs, and the sales it should make.
+
+model BranchBudget {
+  id             Int      @id @default(autoincrement())
+  branchId       Int
+  /// Calendar month as "YYYY-MM".
+  month          String
+  overheadTarget Float    @default(0)
+  salesTarget    Float    @default(0)
+  note           String?
+  createdById    Int?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, month])
+  @@index([month])
+  @@map("branch_budgets")
 }
 
 // ── Overhead ──────────────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import { usePermissions } from '../context/PermissionContext'
 import { ActiveTabContext } from '../hooks/useTabRefresh'
 import { useMediaQuery, PHONE_QUERY } from '../hooks/useMediaQuery'
 import Overview        from '../components/dashboard/Overview'
+import BranchDashboard from '../components/dashboard/BranchDashboard'
 import Products        from '../components/dashboard/Products'
 import ProductCategories from '../components/dashboard/ProductCategories'
 import Inventory       from '../components/dashboard/Inventory'
@@ -36,11 +37,12 @@ import {
   Truck, DollarSign, PlusCircle, Tag, FileText, TrendingUp,
   AlertTriangle, Warehouse, List, Printer, GitBranch, ArrowRightLeft,
   ShoppingCart, Settings as SettingsIcon, LogOut, ClipboardList, History, PackagePlus,
-  Layers, ShieldCheck, PieChart, Wallet, CalendarCheck, Banknote,
+  Layers, ShieldCheck, PieChart, Wallet, CalendarCheck, Banknote, Target,
 } from 'lucide-react'
 
 const SIDEBAR = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard, perm: 'dashboard.view' },
+  { key: 'branch-dashboard', label: 'Branch Dashboard', icon: Target, perm: 'branch_dashboard.view' },
   {
     label: 'Products', icon: Package2, perm: 'products.view',
     children: [
@@ -136,6 +138,7 @@ const REPORT_MAP = {
 // component, so those are handled specially below.
 const TAB_COMPONENTS = {
   'overview':            () => <Overview />,
+  'branch-dashboard':    () => <BranchDashboard />,
   'products-parents':    () => <Products mode="parents" />,
   'products-all':        () => <Products mode="all" />,
   'products-create':     () => <Products mode="create" />,
@@ -164,10 +167,10 @@ const TAB_COMPONENTS = {
   'audit-logs':          () => <AuditLogs />,
 }
 
-function KeepAlive({ active, visited }) {
+function KeepAlive({ active, visited, hidden }) {
   return (
     <>
-      {[...visited].map(key => {
+      {[...visited].filter(key => !hidden.has(key)).map(key => {
         const factory = TAB_COMPONENTS[key] || (REPORT_MAP[key] ? () => <Reports subSection={REPORT_MAP[key]} /> : null)
         if (!factory) return null
         return (
@@ -181,7 +184,7 @@ function KeepAlive({ active, visited }) {
 }
 
 export default function Dashboard() {
-  const { can } = usePermissions()
+  const { can, loading: permsLoading } = usePermissions()
   const canAny = (perm) => (Array.isArray(perm) ? perm.some(can) : can(perm))
   const { user, logout } = useAuth()
   const routerNavigate = useNavigate()
@@ -265,6 +268,18 @@ export default function Dashboard() {
   }
 
   const sheetChildren = sheetGroup ? visibleChildrenOf(sheetGroup) : []
+
+  // Overview is the default tab, but it is a permission of its own. Someone
+  // without it (say, given only the Branch Dashboard) starts on their first tab.
+  const canOverview = can('dashboard.view')
+  const hiddenTabs = canOverview ? new Set() : new Set(['overview'])
+  const firstTab = menuItems
+    .flatMap(item => (item.children ? visibleChildrenOf(item).filter(c => !c.href) : [item]))
+    .find(item => item.key !== 'overview')?.key
+  useEffect(() => {
+    if (!permsLoading && active === 'overview' && !canOverview && firstTab) openTab(firstTab)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permsLoading, canOverview, firstTab, active])
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg)' }}>
@@ -379,7 +394,7 @@ export default function Dashboard() {
 
         <main className="dashboard-main">
           <ActiveTabContext.Provider value={active}>
-            <KeepAlive active={active} visited={visited} />
+            <KeepAlive active={active} visited={visited} hidden={hiddenTabs} />
           </ActiveTabContext.Provider>
         </main>
       </div>

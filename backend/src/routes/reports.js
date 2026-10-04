@@ -264,7 +264,7 @@ function rollupStockValue(summaries) {
 }
 
 // ── Overview stats ────────────────────────────────────────────────────────────
-router.get("/overview-stats", authenticate, (req, res) => {
+router.get("/overview-stats", authenticate, checkPermission("dashboard.view"), (req, res) => {
   const branchWhere = resolveBranchWhere(req, "branchId");
   const branchFilter = resolveBranchSqlFilter(req, "branchId");
   const branchKey = req.query.branchId ? req.query.branchId : (getUserBranchIds(req.user).join("_") || "all");

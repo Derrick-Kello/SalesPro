@@ -25,6 +25,7 @@ const storefrontRoutes = require("./routes/storefront");
 const auditLogRoutes = require("./routes/auditLogs");
 const shippingRoutes = require("./routes/shipping");
 const overheadRoutes = require("./routes/overhead");
+const branchDashboardRoutes = require("./routes/branchDashboard");
 const salaryRoutes = require("./routes/salaries");
 const notificationRoutes = require("./routes/notifications");
 
@@ -317,6 +318,7 @@ app.use("/api/storefront", storefrontRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api/shipping", shippingRoutes);
 app.use("/api/overhead", overheadRoutes);
+app.use("/api/branch-dashboard", branchDashboardRoutes);
 app.use("/api/salaries", salaryRoutes);
 app.use("/api/notifications", notificationRoutes);
 
