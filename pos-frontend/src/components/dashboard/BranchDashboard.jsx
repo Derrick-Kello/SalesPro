@@ -13,7 +13,7 @@ import { ReportStats, TOTAL_ROW_STYLE } from './reportUi'
 import {
   ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
 } from 'recharts'
-import { ChevronLeft, ChevronRight, RefreshCw, Target, ArrowLeft } from 'lucide-react'
+import { ChevronLeft, ChevronRight, RefreshCw, Target, ArrowLeft, Award } from 'lucide-react'
 
 const COMPACT_QUERY = '(max-width: 640px)'
 const num = (n) => Number(n) || 0
@@ -293,7 +293,6 @@ function BranchDetail({ row, detail, calendar, fmt, compact }) {
             value: fmt(row.expenses),
             sub: row.expensesOfBudget != null ? `${num(row.expensesOfBudget).toFixed(0)}% of overhead target` : null,
           },
-          { label: 'Net profit', value: fmt(row.netProfit), color: row.netProfit < 0 ? 'var(--danger)' : 'var(--success)', sub: 'Sales − cost − overhead' },
           { label: 'Projected month end', value: fmt(row.projectedSales), sub: calendar.isPast ? 'Month closed' : `At ${fmt(row.avgDailySales)} a day` },
           { label: 'Days left', value: calendar.daysLeft, sub: `of ${calendar.daysInMonth}` },
           { label: 'Transactions', value: row.transactions, sub: `${row.itemsSold} items · ${fmt(row.avgSale)} average` },
@@ -343,6 +342,157 @@ function BranchDetail({ row, detail, calendar, fmt, compact }) {
   )
 }
 
+/** The signed-in person's own commission: how much they have sold and how close they are. */
+function MyCommission({ me, fmt, month }) {
+  const color = me.qualified ? 'var(--success)' : me.progress >= 50 ? 'var(--primary)' : 'var(--warning)'
+  return (
+    <div className="card" style={{ padding: 18, marginBottom: 20, borderTop: `3px solid ${color}` }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
+        <h3 style={{ margin: 0, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Award size={16} strokeWidth={2} /> My commission · {monthLabel(month)}
+        </h3>
+        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{me.rate}% once you sell {fmt(me.target)}</span>
+      </div>
+      <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap', marginBottom: 10 }}>
+        <div>
+          <div className="stat-label">Commission earned</div>
+          <div style={{ fontSize: 24, fontWeight: 700, color: me.qualified ? 'var(--success)' : undefined }}>{fmt(me.earned)}</div>
+        </div>
+        <div>
+          <div className="stat-label">My sales this month</div>
+          <div style={{ fontSize: 24, fontWeight: 700 }}>{fmt(me.sales)}</div>
+        </div>
+      </div>
+      <ProgressBar value={me.progress} color={color} />
+      <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8 }}>
+        {me.qualified
+          ? <>Target reached. You earn {me.rate}% of every sale you make this month.</>
+          : <>Sell <strong>{fmt(me.remaining)}</strong> more to unlock at least <strong>{fmt(me.atTarget)}</strong> in commission ({num(me.progress).toFixed(0)}% of the way).</>}
+      </div>
+    </div>
+  )
+}
+
+/** Everyone's commission for the month, for the people who pay it out. */
+function TeamCommission({ team, totalEarned, fmt }) {
+  if (!team.length) return null
+  return (
+    <div className="card overview-panel" style={{ marginTop: 20 }}>
+      <div className="overview-panel-head">
+        <h3>Staff commission</h3>
+        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>Total to pay {fmt(totalEarned)}</span>
+      </div>
+      <div className="table-container">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Role</th>
+              <th style={{ textAlign: 'right' }}>Sales</th>
+              <th style={{ minWidth: 160 }}>Target</th>
+              <th style={{ textAlign: 'right' }}>Commission</th>
+            </tr>
+          </thead>
+          <tbody>
+            {team.map((t) => (
+              <tr key={t.userId}>
+                <td style={{ fontWeight: 600 }}>
+                  {t.name}
+                  {t.branchName && <div style={{ fontSize: 12, color: 'var(--text-light)', fontWeight: 400 }}>{t.branchName}</div>}
+                </td>
+                <td style={{ color: 'var(--text-muted)' }}>{t.role.replace(/_/g, ' ').toLowerCase()}</td>
+                <td style={{ textAlign: 'right' }}>{fmt(t.sales)}</td>
+                <td>
+                  {t.hasRule ? (
+                    <>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>{num(t.progress).toFixed(0)}% of {fmt(t.target)} · {t.rate}%</div>
+                      <ProgressBar value={t.progress} color={t.qualified ? 'var(--success)' : progressColor(t.progress)} />
+                    </>
+                  ) : <span style={{ color: 'var(--text-light)' }}>No rule for this role</span>}
+                </td>
+                <td style={{ textAlign: 'right', fontWeight: 700, color: t.qualified ? 'var(--success)' : 'var(--text-muted)' }}>{fmt(t.earned)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function CommissionRulesEditor({ onClose, onSaved }) {
+  const { showError, showSuccess } = useAlert()
+  const [rows, setRows] = useState(null)
+  const [saving, saveError, runSave] = useAsync()
+
+  useEffect(() => {
+    api.get('/branch-dashboard/commission/rules')
+      .then((d) => setRows(d.rules.map((r) => ({ ...r, target: r.set ? String(r.target) : '', rate: r.set ? String(r.rate) : '' }))))
+      .catch((err) => { showError(err.message); onClose() })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const set = (role, patch) => setRows((rs) => rs.map((r) => (r.role === role ? { ...r, ...patch } : r)))
+
+  async function save() {
+    await runSave(async () => {
+      await api.put('/branch-dashboard/commission/rules', {
+        rules: rows.map((r) => ({ role: r.role, target: Number(r.target) || 0, rate: Number(r.rate) || 0 })),
+      })
+      showSuccess('Commission rules saved')
+      onSaved()
+    })
+  }
+
+  return (
+    <Modal
+      title="Commission rules"
+      size="lg"
+      onClose={onClose}
+      footer={<>
+        <button className="btn btn-outline" onClick={onClose} disabled={saving}>Cancel</button>
+        <SaveBtn loading={saving} onClick={save} />
+      </>}
+    >
+      <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 0 }}>
+        Each month, anyone whose own sales reach their role&apos;s target earns the commission on <strong>all</strong> their sales that month.
+        For example, a 20,000 target at 2%: selling 25,000 earns 500, selling 19,000 earns nothing. Leave the commission empty for roles that earn none.
+      </p>
+      {!rows ? (
+        <div style={{ padding: 24, color: 'var(--text-muted)' }}>Loading…</div>
+      ) : (
+        <div className="table-container">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Role</th>
+                <th style={{ textAlign: 'right' }}>Monthly sales target</th>
+                <th style={{ textAlign: 'right' }}>Commission %</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.role}>
+                  <td style={{ fontWeight: 600 }}>{r.label}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    <input type="number" min="0" step="0.01" value={r.target} placeholder="0.00"
+                      onChange={(e) => set(r.role, { target: e.target.value })} style={{ maxWidth: 160, textAlign: 'right' }} />
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    <input type="number" min="0" max="100" step="0.1" value={r.rate} placeholder="0"
+                      onChange={(e) => set(r.role, { rate: e.target.value })} style={{ maxWidth: 100, textAlign: 'right' }} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {saveError && <div className="error-message">{saveError}</div>}
+    </Modal>
+  )
+}
+
 /**
  * Branch dashboard: each branch's month against the overhead and sales
  * targets set for it. With several branches in view it lists them all;
@@ -355,6 +505,7 @@ export default function BranchDashboard() {
   const { showError } = useAlert()
   const compact = useMediaQuery(COMPACT_QUERY)
   const canManage = can('branch_budgets.manage')
+  const canCommission = can('commissions.manage')
 
   const [month, setMonth] = useState(thisMonth())
   const [branchId, setBranchId] = useState(selectedBranchId ? String(selectedBranchId) : '')
@@ -362,6 +513,8 @@ export default function BranchDashboard() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState(false)
+  const [editingRules, setEditingRules] = useState(false)
+  const [commission, setCommission] = useState(null)
 
   useEffect(() => { setBranchId(selectedBranchId ? String(selectedBranchId) : '') }, [selectedBranchId])
   useEffect(() => {
@@ -375,7 +528,12 @@ export default function BranchDashboard() {
     try {
       const params = new URLSearchParams({ month })
       if (branchId) params.append('branchId', branchId)
-      setData(await api.get(`/branch-dashboard?${params}`))
+      const [dash, comm] = await Promise.all([
+        api.get(`/branch-dashboard?${params}`),
+        api.get(`/branch-dashboard/commission?month=${month}`).catch(() => null),
+      ])
+      setData(dash)
+      setCommission(comm)
     } catch (err) {
       showError(err.message)
     } finally {
@@ -422,6 +580,11 @@ export default function BranchDashboard() {
           <button className="btn btn-outline btn-sm" onClick={() => load(true)} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             <RefreshCw size={13} strokeWidth={2} /> Refresh
           </button>
+          {canCommission && (
+            <button className="btn btn-outline btn-sm" onClick={() => setEditingRules(true)} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              <Award size={14} strokeWidth={2} /> Commission rules
+            </button>
+          )}
           {canManage && (
             <button className="btn btn-primary btn-sm" onClick={() => setEditing(true)} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <Target size={14} strokeWidth={2} /> Set budgets
@@ -438,6 +601,8 @@ export default function BranchDashboard() {
         <p style={{ color: 'var(--text-muted)' }}>No branches to show.</p>
       ) : (
         <>
+          {commission?.me && <MyCommission me={commission.me} fmt={fmt} month={month} />}
+
           {focus && !focus.budgetSet && (
             <div role="note" style={{ border: '1px solid var(--warning)', background: 'var(--warning-light)', padding: '12px 14px', borderRadius: 10, marginBottom: 18, fontSize: 13.5 }}>
               No budget is set for {focus.branchName} in {monthLabel(month)}.{' '}
@@ -462,7 +627,6 @@ export default function BranchDashboard() {
                   { label: 'Overhead brought in', value: fmt(totals.overheadCollected), sub: targetSub('overheadTarget', 'overheadProgress') },
                   { label: 'Expenses', value: fmt(totals.expenses) },
                   { label: 'Overhead balance', value: fmt(totals.overheadBalance), color: totals.overheadBalance < 0 ? 'var(--danger)' : 'var(--success)' },
-                  { label: 'Net profit', value: fmt(totals.netProfit), color: totals.netProfit < 0 ? 'var(--danger)' : 'var(--success)' },
                   {
                     label: 'Branches behind',
                     value: data.branches.filter((b) => b.status === 'BEHIND' || b.status === 'MISSED').length,
@@ -476,7 +640,12 @@ export default function BranchDashboard() {
               <BranchTable rows={data.branches} totals={totals} fmt={fmt} onOpen={(id) => setBranchId(String(id))} />
             </>
           )}
+          {commission?.team && <TeamCommission team={commission.team} totalEarned={commission.totalEarned} fmt={fmt} />}
         </>
+      )}
+
+      {editingRules && (
+        <CommissionRulesEditor onClose={() => setEditingRules(false)} onSaved={() => { setEditingRules(false); load(true) }} />
       )}
 
       {editing && (

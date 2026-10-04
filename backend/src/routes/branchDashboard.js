@@ -7,7 +7,8 @@ const { authenticate, checkPermission } = require("../middleware/auth");
 const { resolveReportBranches, isBranchAccessible } = require("../utils/branchScope");
 const { logAudit } = require("../utils/auditLogger");
 const { isMonthKey, monthKey, monthRange, roundMoney } = require("../utils/finance");
-const { monthCalendar, summarizeBranch, sumSummaries } = require("../utils/branchBudget");
+const { monthCalendar, summarizeBranch, sumSummaries, commissionFor } = require("../utils/branchBudget");
+const { ROLE_DEFAULTS } = require("../permissions");
 
 const router = express.Router();
 router.use(authenticate);
@@ -67,7 +68,6 @@ async function itemsByBranch(ids, month) {
   const rows = await prisma.$queryRawUnsafe(
     `SELECT s."branchId" AS "branchId",
             COALESCE(SUM(si.quantity), 0)::int AS "itemsSold",
-            COALESCE(SUM(si.quantity * COALESCE(p."costPrice", 0)), 0)::float AS "costPrice",
             COALESCE(SUM(si.quantity * COALESCE(p."costPriceExpenses", 0)), 0)::float AS "overheadCollected"
      FROM sale_items si
      JOIN sales s ON s.id = si."saleId"
@@ -187,7 +187,6 @@ router.get("/", checkPermission("branch_dashboard.view"), async (req, res) => {
           sales: sales[b.id]?.sales,
           transactions: sales[b.id]?.transactions,
           itemsSold: items[b.id]?.itemsSold,
-          costPrice: items[b.id]?.costPrice,
           overheadCollected: items[b.id]?.overheadCollected,
           expenses: expenses[b.id],
         },
@@ -279,6 +278,141 @@ router.put("/budgets/:month", checkPermission("branch_budgets.manage"), async (r
     res.json({ month, saved: clean.length });
   } catch (err) {
     send(res, err, "Could not save branch budgets");
+  }
+});
+
+// ── Commission ───────────────────────────────────────────────────────────────
+
+/** Each person's own sales for the month, across every branch. */
+async function salesByUser(month, userIds = null) {
+  const { start, end } = monthRange(month);
+  const rows = await prisma.$queryRawUnsafe(
+    `SELECT s."userId" AS "userId", COUNT(*)::int AS "transactions",
+            COALESCE(SUM(s."grandTotal" - COALESCE(s.shipping, 0)), 0)::float AS "sales"
+     FROM sales s
+     WHERE ${INVOICED} AND s."createdAt" >= $1 AND s."createdAt" < $2
+       ${userIds ? `AND s."userId" = ANY($3::int[])` : ""}
+     GROUP BY s."userId"`,
+    ...(userIds ? [start, end, userIds] : [start, end])
+  );
+  return Object.fromEntries(rows.map((r) => [r.userId, r]));
+}
+
+/** Built-in and custom roles, as { role, label }. */
+async function allRoles() {
+  const { loadRolePerms } = require("./settings");
+  const { customRoles } = await loadRolePerms();
+  const pretty = (key) => key.toLowerCase().split("_").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+  return [
+    { role: "ADMIN", label: "Admin" },
+    ...Object.keys(ROLE_DEFAULTS).map((role) => ({ role, label: pretty(role) })),
+    ...Object.entries(customRoles).map(([role, def]) => ({ role, label: def?.name || pretty(role) })),
+  ];
+}
+
+async function canManageCommission(user) {
+  if (user.role === "ADMIN") return true;
+  const { effectivePermsForUser } = require("./settings");
+  return Boolean((await effectivePermsForUser(user.id, user.role))["commissions.manage"]);
+}
+
+// The signed-in person's commission for the month, and everyone's for those who manage it.
+router.get("/commission", checkPermission("branch_dashboard.view"), async (req, res) => {
+  try {
+    const month = monthOf(req.query.month);
+    const rules = await prisma.commissionRule.findMany();
+    const ruleBy = Object.fromEntries(rules.map((r) => [r.role, r]));
+
+    const mine = ruleBy[req.user.role];
+    const mySales = mine ? (await salesByUser(month, [req.user.id]))[req.user.id] : null;
+    const me = mine ? { role: req.user.role, ...commissionFor({ sales: mySales?.sales, rule: mine }) } : null;
+
+    let team = null;
+    if (await canManageCommission(req.user)) {
+      const [sales, users] = await Promise.all([
+        salesByUser(month),
+        prisma.user.findMany({
+          where: { isActive: true, role: { in: rules.map((r) => r.role) } },
+          select: { id: true, fullName: true, role: true, branch: { select: { name: true } } },
+        }),
+      ]);
+      // People who sold this month count too, even with no rule for their role.
+      const known = new Set(users.map((u) => u.id));
+      const extraIds = Object.keys(sales).map(Number).filter((id) => !known.has(id));
+      const extras = extraIds.length
+        ? await prisma.user.findMany({
+            where: { id: { in: extraIds } },
+            select: { id: true, fullName: true, role: true, branch: { select: { name: true } } },
+          })
+        : [];
+      team = [...users, ...extras]
+        .map((u) => ({
+          userId: u.id,
+          name: u.fullName,
+          role: u.role,
+          branchName: u.branch?.name?.trim() || null,
+          hasRule: Boolean(ruleBy[u.role]),
+          transactions: sales[u.id]?.transactions ?? 0,
+          ...commissionFor({ sales: sales[u.id]?.sales, rule: ruleBy[u.role] }),
+        }))
+        .sort((a, b) => b.sales - a.sales);
+    }
+
+    res.json({ month, me, team, totalEarned: team ? roundMoney(team.reduce((s, t) => s + t.earned, 0)) : null });
+  } catch (err) {
+    send(res, err, "Could not load commission");
+  }
+});
+
+// Every role with its commission rule, set or not.
+router.get("/commission/rules", checkPermission("commissions.manage"), async (req, res) => {
+  try {
+    const [roles, rules] = await Promise.all([allRoles(), prisma.commissionRule.findMany()]);
+    const by = Object.fromEntries(rules.map((r) => [r.role, r]));
+    res.json({
+      rules: roles.map((r) => ({
+        ...r,
+        target: by[r.role]?.target ?? 0,
+        rate: by[r.role]?.rate ?? 0,
+        set: Boolean(by[r.role]),
+      })),
+    });
+  } catch (err) {
+    send(res, err, "Could not load commission rules");
+  }
+});
+
+// Save rules. Body: { rules: [{ role, target, rate }] }. A rate of 0 removes the role's rule.
+router.put("/commission/rules", checkPermission("commissions.manage"), async (req, res) => {
+  try {
+    const known = new Set((await allRoles()).map((r) => r.role));
+    const list = Array.isArray(req.body.rules) ? req.body.rules : [];
+    const clean = [];
+    for (const r of list) {
+      const role = String(r.role || "");
+      if (!known.has(role)) throw httpError(400, `Unknown role ${role}`);
+      const target = roundMoney(parseFloat(r.target || 0));
+      const rate = roundMoney(parseFloat(r.rate || 0));
+      if (!Number.isFinite(target) || target < 0) throw httpError(400, "Targets must be zero or more");
+      if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw httpError(400, "Commission must be between 0% and 100%");
+      clean.push({ role, target, rate });
+    }
+
+    await prisma.$transaction(
+      clean.map((r) =>
+        r.rate === 0
+          ? prisma.commissionRule.deleteMany({ where: { role: r.role } })
+          : prisma.commissionRule.upsert({
+              where: { role: r.role },
+              update: { target: r.target, rate: r.rate },
+              create: { ...r, createdById: req.user.id },
+            })
+      )
+    );
+    logAudit(req, { action: "SET_COMMISSION_RULES", entity: "CommissionRule", details: { rules: clean } });
+    res.json({ saved: clean.length });
+  } catch (err) {
+    send(res, err, "Could not save commission rules");
   }
 });
 

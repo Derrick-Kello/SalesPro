@@ -542,6 +542,24 @@ model BranchBudget {
   @@map("branch_budgets")
 }
 
+// ── Commission ────────────────────────────────────────────────────────────────
+// A role's monthly sales target and commission rate. Someone whose own sales
+// reach the target in a month earns `rate` percent of all those sales.
+
+model CommissionRule {
+  id          Int      @id @default(autoincrement())
+  /// Role key, built-in (BRANCH_MANAGER) or custom (SALES_ASSISTANT).
+  role        String   @unique
+  target      Float    @default(0)
+  /// Percent of the month's sales, e.g. 2 for 2%.
+  rate        Float    @default(0)
+  createdById Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("commission_rules")
+}
+
 // ── Overhead ──────────────────────────────────────────────────────────────────
 // Overhead is the mother account every expense draws from, budgeted per month.
 

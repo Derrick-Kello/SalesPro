@@ -25,12 +25,12 @@ function monthCalendar(month, now = new Date()) {
 
 /**
  * One branch's month against its budget.
- * `actuals`: { sales, transactions, itemsSold, costPrice, overheadCollected, expenses }.
+ * `actuals`: { sales, transactions, itemsSold, overheadCollected, expenses }.
+ * Profit is deliberately left out: the branch dashboard is shown to staff.
  * `budget`: { overheadTarget, salesTarget } or null when none is set.
  */
 function summarizeBranch({ budget, actuals, lastMonthSales = 0, calendar }) {
   const sales = roundMoney(num(actuals.sales));
-  const costPrice = roundMoney(num(actuals.costPrice));
   const overheadCollected = roundMoney(num(actuals.overheadCollected));
   const expenses = roundMoney(num(actuals.expenses));
   const transactions = num(actuals.transactions);
@@ -63,11 +63,9 @@ function summarizeBranch({ budget, actuals, lastMonthSales = 0, calendar }) {
     transactions,
     itemsSold: num(actuals.itemsSold),
     avgSale: transactions > 0 ? roundMoney(sales / transactions) : 0,
-    costPrice,
     overheadCollected,
     expenses,
     overheadBalance: roundMoney(overheadCollected - expenses),
-    netProfit: roundMoney(sales - costPrice - overheadCollected),
     salesProgress: pct(sales, salesTarget),
     overheadProgress: pct(overheadCollected, overheadTarget),
     expensesOfBudget: pct(expenses, overheadTarget),
@@ -94,7 +92,6 @@ function sumSummaries(rows, calendar) {
       sales: add("sales"),
       transactions: add("transactions"),
       itemsSold: add("itemsSold"),
-      costPrice: add("costPrice"),
       overheadCollected: add("overheadCollected"),
       expenses: add("expenses"),
     },
@@ -103,4 +100,26 @@ function sumSummaries(rows, calendar) {
   });
 }
 
-module.exports = { monthCalendar, summarizeBranch, sumSummaries };
+/**
+ * A person's commission for the month. Reaching the role's target earns
+ * `rate` percent of all their sales; below it they earn nothing.
+ */
+function commissionFor({ sales, rule }) {
+  const amount = roundMoney(num(sales));
+  const target = roundMoney(num(rule?.target));
+  const rate = num(rule?.rate);
+  const qualified = rate > 0 && amount >= target;
+  return {
+    sales: amount,
+    target,
+    rate,
+    qualified,
+    earned: qualified ? roundMoney((amount * rate) / 100) : 0,
+    progress: target > 0 ? roundMoney(Math.min(100, (amount / target) * 100)) : 100,
+    remaining: roundMoney(Math.max(0, target - amount)),
+    // What they would earn the moment they reach the target.
+    atTarget: roundMoney((target * rate) / 100),
+  };
+}
+
+module.exports = { monthCalendar, summarizeBranch, sumSummaries, commissionFor };
