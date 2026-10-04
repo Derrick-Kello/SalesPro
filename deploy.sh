@@ -232,11 +232,17 @@ else
     COMMIT_MSG="$FALLBACK_MSG"
   fi
 
-  echo -e "\n${CYAN}Commit message:${NC}"
-  echo "$COMMIT_MSG"
-  echo ""
-  git commit -m "$COMMIT_MSG"
-  log_success "Committed changes."
+  # Untracked files outside the staged paths leave nothing to commit. Push
+  # anyway, so commits left behind by a failed push still go out.
+  if git diff --cached --quiet; then
+    log_info "Nothing new to commit. Pushing existing commits."
+  else
+    echo -e "\n${CYAN}Commit message:${NC}"
+    echo "$COMMIT_MSG"
+    echo ""
+    git commit -m "$COMMIT_MSG"
+    log_success "Committed changes."
+  fi
 fi
 
 # 8. Push to GitHub
