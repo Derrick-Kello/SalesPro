@@ -53,23 +53,84 @@ function ProgressBar({ value, color = 'var(--primary)' }) {
 
 const progressColor = (p) => (p == null ? 'var(--border2)' : p >= 100 ? 'var(--success)' : p >= 50 ? 'var(--primary)' : 'var(--warning)')
 
-/** One target with how far the branch has come towards it. */
-function TargetCard({ title, achieved, target, progress, remaining, fmt, footer }) {
+/** Whole currency units for secondary figures, so tiles stay short on phones. */
+function useShortMoney() {
+  const { currency } = useCurrency()
+  return (n) => `${currency.symbol}${Math.round(num(n)).toLocaleString('en-US')}`
+}
+
+/**
+ * One target, sized to share a phone screen with two others: label and
+ * progress on top, the amount, how far is left, the bar, then one short hint.
+ */
+function TargetTile({ title, icon: Icon, value, valueColor, aside, sub, progress, barColor, hint, wide = false }) {
   return (
-    <div className="card" style={{ padding: 18 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, marginBottom: 6 }}>
-        <h3 style={{ margin: 0, fontSize: 15 }}>{title}</h3>
-        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-          {target > 0 ? `${num(progress).toFixed(1)}%` : 'No target'}
-        </span>
+    <div className={`card bd-tile${wide ? ' bd-tile--wide' : ''}`}>
+      <div className="bd-tile-head">
+        <span className="bd-tile-label">{Icon && <Icon size={13} strokeWidth={2.2} />}{title}</span>
+        {aside != null && <span className="bd-tile-aside">{aside}</span>}
       </div>
-      <div style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>{fmt(achieved)}</div>
-      <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>
-        {target > 0 ? <>of {fmt(target)} · {remaining > 0 ? `${fmt(remaining)} to go` : 'reached'}</> : 'Set a budget to track this'}
-      </div>
-      <ProgressBar value={progress} color={progressColor(target > 0 ? progress : null)} />
-      {footer && <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 10, lineHeight: 1.45 }}>{footer}</div>}
+      <div className="bd-tile-value" style={valueColor ? { color: valueColor } : undefined}>{value}</div>
+      <div className="bd-tile-sub">{sub}</div>
+      <ProgressBar value={progress} color={barColor} />
+      {hint && <div className="bd-tile-hint">{hint}</div>}
     </div>
+  )
+}
+
+function SalesTile({ row, calendar, fmt, short }) {
+  const has = row.salesTarget > 0
+  return (
+    <TargetTile
+      title="Sales"
+      value={fmt(row.sales)}
+      aside={has ? `${num(row.salesProgress).toFixed(0)}%` : null}
+      sub={has ? <>of {short(row.salesTarget)} · {row.salesRemaining > 0 ? `${short(row.salesRemaining)} to go` : 'reached'}</> : 'No target set'}
+      progress={row.salesProgress}
+      barColor={progressColor(has ? row.salesProgress : null)}
+      hint={<>
+        <StatusBadge status={row.status} />
+        {has && calendar.daysLeft > 0 && row.salesRemaining > 0 && <> {short(row.dailySalesNeeded)}/day needed</>}
+      </>}
+    />
+  )
+}
+
+function OverheadTile({ row, fmt, short }) {
+  const has = row.overheadTarget > 0
+  return (
+    <TargetTile
+      title="Overhead"
+      value={fmt(row.overheadCollected)}
+      aside={has ? `${num(row.overheadProgress).toFixed(0)}%` : null}
+      sub={has ? <>of {short(row.overheadTarget)} · {row.overheadRemaining > 0 ? `${short(row.overheadRemaining)} to go` : 'reached'}</> : 'No target set'}
+      progress={row.overheadProgress}
+      barColor={progressColor(has ? row.overheadProgress : null)}
+      hint={row.salesNeededForOverhead != null
+        ? <span title={`Each sale brings in about ${num(row.overheadRate).toFixed(1)}% as overhead`}>Needs {short(row.salesNeededForOverhead)} in sales</span>
+        : has ? 'No sales yet this month' : null}
+    />
+  )
+}
+
+/** The signed-in person's own commission: what they have earned and how close the target is. */
+function CommissionTile({ me, fmt, short, wide }) {
+  const color = me.qualified ? 'var(--success)' : progressColor(me.progress)
+  return (
+    <TargetTile
+      wide={wide}
+      title="My commission"
+      icon={Award}
+      value={fmt(me.earned)}
+      valueColor={me.qualified ? 'var(--success)' : undefined}
+      aside={`${me.rate}% from ${short(me.target)}`}
+      sub={<>My sales {short(me.sales)}{me.qualified ? '' : ` · ${num(me.progress).toFixed(0)}%`}</>}
+      progress={me.progress}
+      barColor={color}
+      hint={me.qualified
+        ? `Target reached: ${me.rate}% on every sale this month`
+        : <><strong>{short(me.remaining)}</strong> more to unlock {short(me.atTarget)}+</>}
+    />
   )
 }
 
@@ -249,38 +310,20 @@ function BranchTable({ rows, totals, fmt, onOpen }) {
   )
 }
 
-function BranchDetail({ row, detail, calendar, fmt, compact }) {
+function BranchDetail({ row, detail, calendar, fmt, compact, me }) {
+  const short = useShortMoney()
   const pctText = (p) => (p == null ? '—' : `${p > 0 ? '+' : ''}${num(p).toFixed(1)}%`)
   const daily = (detail?.daily || []).map((d) => ({ ...d, label: String(Number(d.day.slice(8))) }))
 
   return (
     <>
-      <div className="overview-charts" style={{ marginBottom: 20 }}>
-        <TargetCard
-          title="Sales target"
-          achieved={row.sales}
-          target={row.salesTarget}
-          progress={row.salesProgress}
-          remaining={row.salesRemaining}
-          fmt={fmt}
-          footer={row.salesTarget > 0 && calendar.daysLeft > 0 && row.salesRemaining > 0
-            ? <>Sell <strong>{fmt(row.dailySalesNeeded)}</strong> a day for the next {calendar.daysLeft} day{calendar.daysLeft === 1 ? '' : 's'} to reach it. <StatusBadge status={row.status} /></>
-            : <StatusBadge status={row.status} />}
-        />
-        <TargetCard
-          title="Overhead target"
-          achieved={row.overheadCollected}
-          target={row.overheadTarget}
-          progress={row.overheadProgress}
-          remaining={row.overheadRemaining}
-          fmt={fmt}
-          footer={row.salesNeededForOverhead != null
-            ? <>Each sale brings in about {num(row.overheadRate).toFixed(1)}% as overhead, so the branch needs <strong>{fmt(row.salesNeededForOverhead)}</strong> in sales this month to cover its overhead target.</>
-            : row.overheadTarget > 0 ? 'No sales yet this month, so there is no overhead rate to work from.' : null}
-        />
+      <div className={`bd-tiles${me ? ' bd-tiles--three' : ''}`}>
+        {me && <CommissionTile me={me} fmt={fmt} short={short} wide />}
+        <SalesTile row={row} calendar={calendar} fmt={fmt} short={short} />
+        <OverheadTile row={row} fmt={fmt} short={short} />
       </div>
 
-      <ReportStats
+      <div className="bd-stats"><ReportStats
         items={[
           {
             label: 'Overhead balance (in − expenses)',
@@ -298,7 +341,7 @@ function BranchDetail({ row, detail, calendar, fmt, compact }) {
           { label: 'Transactions', value: row.transactions, sub: `${row.itemsSold} items · ${fmt(row.avgSale)} average` },
           { label: 'vs last month', value: pctText(row.salesChange), sub: `${fmt(row.lastMonthSales)} last month`, color: row.salesChange == null ? undefined : row.salesChange >= 0 ? 'var(--success)' : 'var(--danger)' },
         ]}
-      />
+      /></div>
 
       <div className="card overview-panel" style={{ marginBottom: 20 }}>
         <div className="overview-panel-head"><h3>Sales this month against the target pace</h3></div>
@@ -339,37 +382,6 @@ function BranchDetail({ row, detail, calendar, fmt, compact }) {
         </div>
       </div>
     </>
-  )
-}
-
-/** The signed-in person's own commission: how much they have sold and how close they are. */
-function MyCommission({ me, fmt, month }) {
-  const color = me.qualified ? 'var(--success)' : me.progress >= 50 ? 'var(--primary)' : 'var(--warning)'
-  return (
-    <div className="card" style={{ padding: 18, marginBottom: 20, borderTop: `3px solid ${color}` }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
-        <h3 style={{ margin: 0, fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 }}>
-          <Award size={16} strokeWidth={2} /> My commission · {monthLabel(month)}
-        </h3>
-        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{me.rate}% once you sell {fmt(me.target)}</span>
-      </div>
-      <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap', marginBottom: 10 }}>
-        <div>
-          <div className="stat-label">Commission earned</div>
-          <div style={{ fontSize: 24, fontWeight: 700, color: me.qualified ? 'var(--success)' : undefined }}>{fmt(me.earned)}</div>
-        </div>
-        <div>
-          <div className="stat-label">My sales this month</div>
-          <div style={{ fontSize: 24, fontWeight: 700 }}>{fmt(me.sales)}</div>
-        </div>
-      </div>
-      <ProgressBar value={me.progress} color={color} />
-      <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8 }}>
-        {me.qualified
-          ? <>Target reached. You earn {me.rate}% of every sale you make this month.</>
-          : <>Sell <strong>{fmt(me.remaining)}</strong> more to unlock at least <strong>{fmt(me.atTarget)}</strong> in commission ({num(me.progress).toFixed(0)}% of the way).</>}
-      </div>
-    </div>
   )
 }
 
@@ -506,6 +518,7 @@ export default function BranchDashboard() {
   const compact = useMediaQuery(COMPACT_QUERY)
   const canManage = can('branch_budgets.manage')
   const canCommission = can('commissions.manage')
+  const short = useShortMoney()
 
   const [month, setMonth] = useState(thisMonth())
   const [branchId, setBranchId] = useState(selectedBranchId ? String(selectedBranchId) : '')
@@ -550,36 +563,40 @@ export default function BranchDashboard() {
   const targetSub = (key, progressKey) => {
     const n = withTarget(key)
     if (!n) return 'No targets set'
-    const of = `${num(totals[progressKey]).toFixed(0)}% of ${fmt(totals[key])}`
-    return n < data.branches.length ? `${of} · targets for ${n} of ${data.branches.length} branches` : of
+    const of = `${num(totals[progressKey]).toFixed(0)}% of ${short(totals[key])}`
+    return n < data.branches.length ? `${of} (${n} of ${data.branches.length} set)` : of
   }
   const focus = data?.focusBranchId != null ? data.branches.find((b) => b.branchId === data.focusBranchId) : null
   const totals = data?.totals
 
   return (
     <div className="overview-page">
-      <div className="overview-header" style={{ flexWrap: 'wrap', gap: 12 }}>
+      <div className="overview-header bd-header">
         <div>
           <h2 style={{ margin: 0 }}>Branch Dashboard</h2>
           <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
             {focus ? focus.branchName : 'All branches'} · {monthLabel(month)}
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {branches.length > 1 && !selectedBranchId && (
-            <select value={branchId} onChange={(e) => setBranchId(e.target.value)} style={{ minWidth: 150 }}>
-              <option value="">All branches</option>
-              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
-          )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <button className="icon-btn" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month"><ChevronLeft size={16} /></button>
-            <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} style={{ width: 150 }} />
-            <button className="icon-btn" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month"><ChevronRight size={16} /></button>
+        <div className="bd-controls">
+          <div className="bd-controls-row">
+            {branches.length > 1 && !selectedBranchId && (
+              <select className="bd-select" value={branchId} onChange={(e) => setBranchId(e.target.value)}>
+                <option value="">All branches</option>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            )}
+            <div className="bd-month">
+              <button className="icon-btn" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month"><ChevronLeft size={16} /></button>
+              <input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+              <button className="icon-btn" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month"><ChevronRight size={16} /></button>
+            </div>
+            <button className="icon-btn" onClick={() => load(true)} aria-label="Refresh" title="Refresh">
+              <RefreshCw size={15} strokeWidth={2} />
+            </button>
           </div>
-          <button className="btn btn-outline btn-sm" onClick={() => load(true)} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <RefreshCw size={13} strokeWidth={2} /> Refresh
-          </button>
+          {(canCommission || canManage) && (
+          <div className="bd-controls-row">
           {canCommission && (
             <button className="btn btn-outline btn-sm" onClick={() => setEditingRules(true)} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <Award size={14} strokeWidth={2} /> Commission rules
@@ -589,6 +606,8 @@ export default function BranchDashboard() {
             <button className="btn btn-primary btn-sm" onClick={() => setEditing(true)} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <Target size={14} strokeWidth={2} /> Set budgets
             </button>
+          )}
+          </div>
           )}
         </div>
       </div>
@@ -601,7 +620,9 @@ export default function BranchDashboard() {
         <p style={{ color: 'var(--text-muted)' }}>No branches to show.</p>
       ) : (
         <>
-          {commission?.me && <MyCommission me={commission.me} fmt={fmt} month={month} />}
+          {commission?.me && !focus && (
+            <div className="bd-tiles"><CommissionTile me={commission.me} fmt={fmt} short={short} wide /></div>
+          )}
 
           {focus && !focus.budgetSet && (
             <div role="note" style={{ border: '1px solid var(--warning)', background: 'var(--warning-light)', padding: '12px 14px', borderRadius: 10, marginBottom: 18, fontSize: 13.5 }}>
@@ -617,11 +638,11 @@ export default function BranchDashboard() {
                   <ArrowLeft size={13} /> All branches
                 </button>
               )}
-              <BranchDetail row={focus} detail={data.detail} calendar={data.calendar} fmt={fmt} compact={compact} />
+              <BranchDetail row={focus} detail={data.detail} calendar={data.calendar} fmt={fmt} compact={compact} me={commission?.me} />
             </>
           ) : (
             <>
-              <ReportStats
+              <div className="bd-stats"><ReportStats
                 items={[
                   { label: 'Sales', value: fmt(totals.sales), sub: targetSub('salesTarget', 'salesProgress') },
                   { label: 'Overhead brought in', value: fmt(totals.overheadCollected), sub: targetSub('overheadTarget', 'overheadProgress') },
@@ -633,7 +654,7 @@ export default function BranchDashboard() {
                     sub: `${data.branches.filter((b) => b.overheadBalance < 0).length} not covering their costs`,
                   },
                 ]}
-              />
+              /></div>
               <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: '0 0 10px' }}>
                 Click a branch to see its targets, daily pace and running costs.
               </p>
