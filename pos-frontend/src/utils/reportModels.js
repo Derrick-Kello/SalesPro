@@ -120,7 +120,7 @@ export function profitLossFigures(data = {}, money = (n) => n) {
     { label: 'Open partial invoices #', value: num(data.partiallyPaidSalesCount) },
     { label: 'Inventory purchases', value: money(data.inventoryPurchases) },
     { label: 'Purchase returns', value: money(data.purchaseReturns) },
-    { label: 'Total expenses', value: money(data.totalExpenses) },
+    { label: 'Total expenses (covered by overhead, not in net profit)', value: money(data.totalExpenses) },
     { label: 'Payments received', value: money(data.totalPaymentsReceived) },
     { label: 'Cost of goods sold (COGS)', value: money(data.costOfGoodsSold) },
     { label: 'Gross profit / Calculated profit (SP − Total Cost)', value: money(data.calculatedProfit ?? data.grossProfit) },

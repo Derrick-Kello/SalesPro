@@ -495,7 +495,9 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
     const totalCost = cogsRow[0]?.cogs ?? (costPrice + costPriceExpenses);
     const cogs = totalCost;
     const grossProfit = netRevenue - totalCost;
-    const netProfit = grossProfit - totalExpenses;
+    // Overhead built into each product's total cost is what pays for expenses,
+    // so recorded expenses are listed for reference but not subtracted again.
+    const netProfit = grossProfit;
     const totalDiscountApplied = discountShippingTotals.discount;
     const totalShippingCharges = discountShippingTotals.shipping;
 
