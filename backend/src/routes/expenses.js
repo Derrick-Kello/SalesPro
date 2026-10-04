@@ -1,7 +1,8 @@
 const express = require("express");
 const prisma = require("../prisma/client");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
-const { resolveBranchWhere, getUserBranchIds } = require("../utils/branchScope");
+const { resolveBranchWhere, resolveReportBranches, getUserBranchIds } = require("../utils/branchScope");
+const { branchOverheadBalances } = require("../utils/branchOverhead");
 const { logAudit } = require("../utils/auditLogger");
 const { recheckMonth } = require("../utils/notify");
 
@@ -86,6 +87,18 @@ router.delete("/categories/:id", authorize("ADMIN"), checkPermission("expense_ca
     res.json({ message: "Category deleted" });
   } catch {
     res.status(500).json({ error: "Could not delete category" });
+  }
+});
+
+// Each branch's overhead collected from sales against the expenses it recorded.
+router.get("/branch-overhead", async (req, res) => {
+  try {
+    const { startDate, endDate } = req.query;
+    const { branchIds } = resolveReportBranches(req);
+    res.json(await branchOverheadBalances({ startDate, endDate, branchIds }));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Could not work out branch overhead" });
   }
 });
 

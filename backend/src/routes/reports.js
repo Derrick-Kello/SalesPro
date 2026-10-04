@@ -11,6 +11,7 @@ const {
 } = require("../utils/branchScope");
 const { shippingTotals, shippingHistory, dateClause } = require("../utils/shippingLedger");
 const { roundMoney } = require("../utils/finance");
+const { branchOverheadBalances } = require("../utils/branchOverhead");
 
 const router = express.Router();
 
@@ -479,7 +480,10 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
       prisma.sale.count({ where: saleWhereFullPaid }),
     ]);
 
-    const shipping = await shippingTotals({ startDate, endDate, branchWhere: saleBranch });
+    const [shipping, overhead] = await Promise.all([
+      shippingTotals({ startDate, endDate, branchWhere: saleBranch }),
+      branchOverheadBalances({ startDate, endDate, branchIds }),
+    ]);
 
     // Shipping is its own account: it never counts as revenue, so it can never
     // reach gross or net profit. grandTotal includes it, so take it back out.
@@ -537,6 +541,9 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
       totalExpenses,
       totalPaymentsReceived,
       costOfGoodsSold: cogs,
+      /** Overhead from sales is each branch's fund for its own expenses. */
+      overheadBalance: roundMoney(costPriceExpenses - totalExpenses),
+      overheadByBranch: overhead.rows,
       grossProfit,
       calculatedProfit: grossProfit,
       netProfit,

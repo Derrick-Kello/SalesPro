@@ -21,15 +21,27 @@ export default function ProfitLossReportSection({ data, fmt }) {
   const [view, setView] = useState('figures')
   const [searchFigures, setSearchFigures] = useState('')
   const [searchBranches, setSearchBranches] = useState('')
+  const [searchOverhead, setSearchOverhead] = useState('')
+  const overheadRows = data.overheadByBranch || []
 
   const hasBranchRows = rows.length > 0
   // Shipping figures only arrive for admins and users granted shipping access.
   const seeShipping = data.totalShippingCharges != null
-  const activeView = !hasBranchRows && view === 'branches' ? 'figures' : view
+  const activeView =
+    (!hasBranchRows && view === 'branches') || (!overheadRows.length && view === 'overhead') ? 'figures' : view
 
   const figures = useMemo(() => profitLossFigures(data, fmt), [data, fmt])
   const filteredFigures = filterRows(figures, searchFigures, [(f) => f.label, (f) => f.value])
   const filteredRows = filterRows(rows, searchBranches, [(r) => r.branchName])
+  const filteredOverhead = filterRows(overheadRows, searchOverhead, [(r) => r.branchName])
+  const overheadTotals = filteredOverhead.reduce(
+    (acc, r) => ({
+      collected: acc.collected + num(r.overheadCollected),
+      expenses: acc.expenses + num(r.expenses),
+      balance: acc.balance + num(r.balance),
+    }),
+    { collected: 0, expenses: 0, balance: 0 }
+  )
 
   const branchTotals = filteredRows.reduce(
     (acc, r) => ({
@@ -94,6 +106,11 @@ export default function ProfitLossReportSection({ data, fmt }) {
             label: data.branchId == null ? 'By branch' : 'Branch detail',
             count: filteredRows.length,
           },
+          overheadRows.length > 0 && {
+            id: 'overhead',
+            label: data.branchId == null ? 'Overhead by branch' : 'Branch overhead',
+            count: filteredOverhead.length,
+          },
         ]}
       />
 
@@ -108,6 +125,11 @@ export default function ProfitLossReportSection({ data, fmt }) {
             label: 'Net Profit',
             value: fmt(data.netProfit),
             color: num(data.netProfit) >= 0 ? 'var(--success)' : 'var(--danger)',
+          },
+          {
+            label: 'Overhead Balance (Overhead − Expenses)',
+            value: fmt(data.overheadBalance),
+            color: num(data.overheadBalance) >= 0 ? 'var(--success)' : 'var(--danger)',
           },
         ]}
       />
@@ -197,6 +219,58 @@ export default function ProfitLossReportSection({ data, fmt }) {
                     <td colSpan={2}>Total ({data.branchId == null ? 'all branches' : 'this branch'})</td>
                     <td style={{ textAlign: 'right' }}>{fmt(branchTotals.discount)}</td>
                     {seeShipping && <td style={{ textAlign: 'right' }}>{fmt(branchTotals.shipping)}</td>}
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </>
+      )}
+
+      {activeView === 'overhead' && (
+        <>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 14 }}>
+            Each branch pays its own expenses from the overhead on what it sells. A negative balance means the branch spent more than its sales brought in as overhead.
+          </p>
+          <ReportSearch value={searchOverhead} onChange={setSearchOverhead} placeholder="Search branch…" />
+          <div className="table-container">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 44, textAlign: 'center' }}>#</th>
+                  <th>Branch</th>
+                  <th style={{ textAlign: 'right' }}>Overhead from sales</th>
+                  <th style={{ textAlign: 'right' }}>Expenses</th>
+                  <th style={{ textAlign: 'right' }}>Overhead balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredOverhead.length === 0 && (
+                  <tr>
+                    <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '28px 0' }}>
+                      No branches match this search.
+                    </td>
+                  </tr>
+                )}
+                {filteredOverhead.map((r, idx) => (
+                  <tr key={r.branchId ?? 'none'}>
+                    <td style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>{idx + 1}</td>
+                    <td style={{ fontWeight: 600 }}>{r.branchName}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(r.overheadCollected)}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(r.expenses)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700, color: num(r.balance) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                      {fmt(r.balance)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              {filteredOverhead.length > 0 && (
+                <tfoot>
+                  <tr style={TOTAL_ROW_STYLE}>
+                    <td colSpan={2}>Total ({data.branchId == null ? 'all branches' : 'this branch'})</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(overheadTotals.collected)}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(overheadTotals.expenses)}</td>
+                    <td style={{ textAlign: 'right' }}>{fmt(overheadTotals.balance)}</td>
                   </tr>
                 </tfoot>
               )}

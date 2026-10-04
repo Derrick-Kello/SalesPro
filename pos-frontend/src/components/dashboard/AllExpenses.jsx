@@ -22,8 +22,6 @@ export default function AllExpenses() {
   const { user } = useAuth()
   const { selectedBranchId } = useBranch()
   const { fmt } = useCurrency()
-  const isAdmin = user?.role === 'ADMIN'
-  const showBranchCol = isAdmin && !selectedBranchId
   const [expenses, setExpenses]         = useState([])
   const [categories, setCategories]     = useState([])
   const [branches, setBranches]         = useState([])
@@ -32,6 +30,8 @@ export default function AllExpenses() {
   const [editId, setEditId]             = useState(null)
   const [filterDate, setFilterDate]     = useState('')
   const [filterCat, setFilterCat]       = useState('')
+  const [filterBranch, setFilterBranch] = useState('')
+  const [overhead, setOverhead]         = useState(null)
   const [tableLoading, setTableLoading] = useState(true)
   const [filtering, setFiltering]       = useState(false)
   const [saving, saveError, runSave, setSaveError] = useAsync()
@@ -47,16 +47,21 @@ export default function AllExpenses() {
         params.append('endDate', filterDate)
       }
       if (filterCat) params.append('categoryId', filterCat)
-      if (selectedBranchId) params.append('branchId', selectedBranchId)
-      const [exp, cats] = await Promise.all([
+      const branchId = filterBranch || selectedBranchId
+      if (branchId) params.append('branchId', branchId)
+      const overheadParams = new URLSearchParams()
+      if (branchId) overheadParams.append('branchId', branchId)
+      const [exp, cats, oh] = await Promise.all([
         api.get(`/expenses${params.toString() ? '?' + params : ''}`),
         api.get('/expenses/categories'),
+        api.get(`/expenses/branch-overhead${overheadParams.toString() ? '?' + overheadParams : ''}`).catch(() => null),
       ])
-      setExpenses(exp); setCategories(cats)
+      setExpenses(exp); setCategories(cats); setOverhead(oh)
     } catch {} finally { if (!silent) { setTableLoading(false); setFiltering(false) } }
   }
 
-  useEffect(() => { load() }, [selectedBranchId])
+  useEffect(() => { setFilterBranch('') }, [selectedBranchId])
+  useEffect(() => { load() }, [selectedBranchId, filterBranch])
   useEffect(() => {
     // Admins get every branch; everyone else the branches they are assigned to
     api.get('/branches?assignedOnly=true')
@@ -91,6 +96,11 @@ export default function AllExpenses() {
   }
 
   const total = expenses.reduce((s, e) => s + e.amount, 0)
+  const showBranchCol = branches.length > 1 && !filterBranch && !selectedBranchId
+  // One branch picked: its own fund. Otherwise every branch in view, worst first.
+  const overheadRows = overhead?.rows
+    ? [...overhead.rows].sort((a, b) => a.balance - b.balance)
+    : []
   const { selectedIds, bulkDeleting, setBulkDeleting, toggle, toggleAll, allSelected, clear } =
     useTableSelection(expenses.filter((e) => !e.salaryPayout))
   const colCount = showBranchCol ? 9 : 8
@@ -122,6 +132,12 @@ export default function AllExpenses() {
           <option value="">All Categories</option>
           {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
+        {branches.length > 1 && !selectedBranchId && (
+          <select value={filterBranch} onChange={e => setFilterBranch(e.target.value)} style={{ minWidth: 140 }}>
+            <option value="">All Branches</option>
+            {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        )}
         <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} />
         <button className="btn btn-outline" onClick={() => load(true)} disabled={filtering} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
           {filtering
@@ -132,6 +148,36 @@ export default function AllExpenses() {
         </button>
         {expenses.length > 0 && <span style={{ marginLeft: 'auto', fontWeight: 700, alignSelf: 'center' }}>Total: {fmt(total)}</span>}
       </div>
+
+      {overheadRows.length > 0 && (
+        <>
+        <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: '0 0 8px' }}>
+          Each branch pays its expenses from the overhead on what it sells (all time). A negative balance means the branch is not covering its own costs.
+        </p>
+        <div className="table-container" style={{ marginBottom: 16 }}>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Branch</th>
+                <th style={{ textAlign: 'right' }} title="Overhead built into the products the branch has sold">Overhead from sales</th>
+                <th style={{ textAlign: 'right' }}>Expenses</th>
+                <th style={{ textAlign: 'right' }} title="Overhead from sales minus expenses. Negative means the branch is not covering its own costs.">Overhead balance</th>
+              </tr>
+            </thead>
+            <tbody>
+              {overheadRows.map(r => (
+                <tr key={r.branchId ?? 'none'}>
+                  <td style={{ fontWeight: 600 }}>{r.branchName}</td>
+                  <td style={{ textAlign: 'right' }}>{fmt(r.overheadCollected)}</td>
+                  <td style={{ textAlign: 'right' }}>{fmt(r.expenses)}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 700, color: r.balance < 0 ? 'var(--danger)' : 'var(--success)' }}>{fmt(r.balance)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        </>
+      )}
 
       <TableBulkBar selectedCount={selectedIds.length} onDelete={deleteSelected} onClear={clear} deleting={bulkDeleting} />
 

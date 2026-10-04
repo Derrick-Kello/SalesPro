@@ -120,7 +120,12 @@ export function profitLossFigures(data = {}, money = (n) => n) {
     { label: 'Open partial invoices #', value: num(data.partiallyPaidSalesCount) },
     { label: 'Inventory purchases', value: money(data.inventoryPurchases) },
     { label: 'Purchase returns', value: money(data.purchaseReturns) },
-    { label: 'Total expenses (covered by overhead, not in net profit)', value: money(data.totalExpenses) },
+    { label: 'Total expenses (paid from overhead, not in net profit)', value: money(data.totalExpenses) },
+    {
+      label: 'Overhead balance (Overhead − Expenses)',
+      value: money(data.overheadBalance),
+      color: num(data.overheadBalance) >= 0 ? 'var(--success)' : 'var(--danger)',
+    },
     { label: 'Payments received', value: money(data.totalPaymentsReceived) },
     { label: 'Cost of goods sold (COGS)', value: money(data.costOfGoodsSold) },
     { label: 'Gross profit / Calculated profit (SP − Total Cost)', value: money(data.calculatedProfit ?? data.grossProfit) },
@@ -297,6 +302,22 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
           `Total (${data.branchId == null ? 'all branches' : 'this branch'})`,
           money(data.totalDiscountApplied),
           ...(seeShipping ? [money(data.totalShippingCharges)] : []),
+        ],
+      })
+    }
+    const overheadRows = data.overheadByBranch || []
+    if (wantLines && overheadRows.length) {
+      model.sections.push({
+        kind: 'table',
+        title: `Overhead ${data.branchId == null ? 'by branch' : 'for branch'}`,
+        columns: ['Branch', 'Overhead from sales', 'Expenses', 'Overhead balance'],
+        align: ['left', 'right', 'right', 'right'],
+        rows: overheadRows.map((r) => [r.branchName, money(r.overheadCollected), money(r.expenses), money(r.balance)]),
+        footer: [
+          `Total (${data.branchId == null ? 'all branches' : 'this branch'})`,
+          money(sum(overheadRows, (r) => r.overheadCollected)),
+          money(sum(overheadRows, (r) => r.expenses)),
+          money(sum(overheadRows, (r) => r.balance)),
         ],
       })
     }
