@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import RefreshButton from '../RefreshButton'
 import { useCurrency } from '../../context/CurrencyContext'
@@ -15,6 +15,7 @@ import { TableBulkBar, TableNumberCell, TableSelectCell, TableSelectHeader } fro
 import { bulkDeleteLoop } from '../../utils/bulkDelete'
 import { matchesSearch } from '../../utils/search'
 import { useBranch } from '../../context/BranchContext'
+import { useAuth } from '../../context/AuthContext'
 import CustomerFields, { EMPTY_CUSTOMER, customerFormError, customerPayload, useCustomerBranches } from '../CustomerFields'
 
 export default function Customers() {
@@ -32,6 +33,10 @@ export default function Customers() {
   const [saving, saveError, runSave, setSaveError] = useAsync()
   const [histLoading,, runHist] = useAsync()
   const branchCtx = useBranch()
+  const selectedBranchId = branchCtx?.selectedBranchId ?? null
+  const { user } = useAuth()
+  // Admins looking at every branch see the list split into one section per branch.
+  const groupByBranch = user?.role === 'ADMIN' && !selectedBranchId
   const { branches, defaultId: defaultBranchId } = useCustomerBranches(branchCtx?.selectedBranchId)
   const canView = can('customers.view')
   const canCreate = can('customers.create')
@@ -40,10 +45,11 @@ export default function Customers() {
   async function load(silent) {
     if (!canView) return
     if (!silent) setTableLoading(true)
-    try { setCustomers(await api.get('/customers')) } catch {} finally { if (!silent) setTableLoading(false) }
+    const params = selectedBranchId ? `?branchId=${selectedBranchId}` : ''
+    try { setCustomers(await api.get(`/customers${params}`)) } catch {} finally { if (!silent) setTableLoading(false) }
   }
 
-  useEffect(() => { load() }, [canView])
+  useEffect(() => { load() }, [canView, selectedBranchId])
   useTabRefresh('customers', () => load(true))
 
   function openAdd() { setForm({ ...EMPTY_CUSTOMER, branchId: defaultBranchId }); setEditId(null); setSaveError(''); setModal(true) }
@@ -75,7 +81,23 @@ export default function Customers() {
     })
   }
 
-  const filtered = customers.filter(c => matchesSearch(search, c.name, c.phone, c.email, c.branch?.name))
+  const matching = customers.filter(c => matchesSearch(search, c.name, c.phone, c.email, c.branch?.name))
+
+  // One group per branch, alphabetical, with customers that have no branch last.
+  const groups = []
+  if (groupByBranch) {
+    const byKey = new Map()
+    for (const c of matching) {
+      const key = c.branchId ?? 'none'
+      if (!byKey.has(key)) byKey.set(key, { key, name: c.branch?.name?.trim() || 'No branch', rows: [] })
+      byKey.get(key).rows.push(c)
+    }
+    groups.push(...[...byKey.values()].sort((a, b) =>
+      (a.key === 'none') - (b.key === 'none') || a.name.localeCompare(b.name)))
+  } else {
+    groups.push({ key: 'all', name: null, rows: matching })
+  }
+  const filtered = groups.flatMap(g => g.rows)
 
   const {
     selectedIds,
@@ -154,7 +176,16 @@ export default function Customers() {
           <tbody>
             {tableLoading && <LoadingRow cols={can('customers.delete') ? 7 : 6} />}
             {!tableLoading && filtered.length === 0 && <tr><td colSpan={can('customers.delete') ? 7 : 6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>No customers found</td></tr>}
-            {!tableLoading && filtered.map((c, idx) => (
+            {!tableLoading && groups.map(g => (
+              <Fragment key={g.key}>
+              {g.name && (
+                <tr>
+                  <td colSpan={can('customers.delete') ? 7 : 6} style={{ background: 'var(--surface2)', fontWeight: 700, fontSize: 13 }}>
+                    {g.name} <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>· {g.rows.length.toLocaleString()} customer{g.rows.length === 1 ? '' : 's'}</span>
+                  </td>
+                </tr>
+              )}
+              {g.rows.map((c, idx) => (
               <tr key={c.id}>
                 {can('customers.delete') && (
                   <TableSelectCell
@@ -179,6 +210,8 @@ export default function Customers() {
                   </div>
                 </td>
               </tr>
+              ))}
+              </Fragment>
             ))}
           </tbody>
         </table>

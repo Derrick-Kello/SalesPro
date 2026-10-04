@@ -4,7 +4,7 @@ const express = require("express");
 const prisma = require("../prisma/client");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { logAudit } = require("../utils/auditLogger");
-const { getUserBranchIds, isBranchAccessible } = require("../utils/branchScope");
+const { getUserBranchIds, isBranchAccessible, resolveBranchWhere } = require("../utils/branchScope");
 const { searchConditions, contains } = require("../utils/search");
 
 const router = express.Router();
@@ -33,9 +33,16 @@ function resolveCustomerBranch(req, raw, { required }) {
   return { branchId };
 }
 
+// Branch staff only see customers registered at one of their branches.
+// Customers with no branch predate branch linking and are visible to admins only.
+function canSeeCustomer(user, customer) {
+  if (user.role === "ADMIN") return true;
+  return customer.branchId != null && isBranchAccessible(user, customer.branchId);
+}
+
 const blankToNull = (v) => (typeof v === "string" && v.trim() === "" ? null : v);
 
-// Get all customers
+// Get customers in the user's branches (admins: all, or one via ?branchId=)
 router.get("/", async (req, res) => {
   try {
     const { search } = req.query;
@@ -48,7 +55,7 @@ router.get("/", async (req, res) => {
     ]);
 
     const customers = await prisma.customer.findMany({
-      where: searchAnd.length ? { AND: searchAnd } : {},
+      where: { ...resolveBranchWhere(req), ...(searchAnd.length ? { AND: searchAnd } : {}) },
       include: { branch: BRANCH_SELECT },
       orderBy: { name: "asc" },
     });
@@ -88,7 +95,9 @@ router.get("/:id", async (req, res) => {
         },
       },
     });
-    if (!customer) return res.status(404).json({ error: "Customer not found" });
+    if (!customer || !canSeeCustomer(req.user, customer)) {
+      return res.status(404).json({ error: "Customer not found" });
+    }
     res.json(customer);
   } catch (err) {
     res.status(500).json({ error: "Could not fetch customer" });
@@ -144,6 +153,11 @@ router.put("/:id", checkPermission("customers.edit"), async (req, res) => {
   if (branch.error) return res.status(branch.status).json({ error: branch.error });
 
   try {
+    const existing = await prisma.customer.findUnique({ where: { id }, select: { branchId: true } });
+    if (!existing || !canSeeCustomer(req.user, existing)) {
+      return res.status(404).json({ error: "Customer not found" });
+    }
+
     const customer = await prisma.customer.update({
       where: { id },
       data: {
