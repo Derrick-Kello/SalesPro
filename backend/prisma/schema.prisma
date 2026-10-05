@@ -543,16 +543,20 @@ model BranchBudget {
 }
 
 // ── Commission ────────────────────────────────────────────────────────────────
-// A role's monthly sales target and commission rate. Someone whose own sales
-// reach the target in a month earns `rate` percent of all those sales.
+// Tiered monthly commission. A person's own sales for the month pick the tier,
+// and that tier's rate is paid on all of those sales. Role "DEFAULT" holds the
+// tiers for every role without its own row; an empty tier list means none.
 
 model CommissionRule {
   id          Int      @id @default(autoincrement())
-  /// Role key, built-in (BRANCH_MANAGER) or custom (SALES_ASSISTANT).
+  /// Role key, built-in (BRANCH_MANAGER) or custom (SALES_ASSISTANT), or DEFAULT.
   role        String   @unique
+  /// Lowest tier's threshold, kept in step with `tiers` for older readers.
   target      Float    @default(0)
-  /// Percent of the month's sales, e.g. 2 for 2%.
+  /// Lowest tier's percent, kept in step with `tiers` for older readers.
   rate        Float    @default(0)
+  /// [{ from: 20000, rate: 1 }, ...] ascending. Null on rows saved before tiers.
+  tiers       Json?
   createdById Int?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

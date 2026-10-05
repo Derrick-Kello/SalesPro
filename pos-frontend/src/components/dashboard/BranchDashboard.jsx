@@ -113,9 +113,9 @@ function OverheadTile({ row, fmt, short }) {
   )
 }
 
-/** The signed-in person's own commission: what they have earned and how close the target is. */
+/** The signed-in person's own commission: what they have earned and the way to the next tier. */
 function CommissionTile({ me, fmt, short, wide }) {
-  const color = me.qualified ? 'var(--success)' : progressColor(me.progress)
+  const color = me.topTier ? 'var(--success)' : progressColor(me.progress)
   return (
     <TargetTile
       wide={wide}
@@ -123,13 +123,13 @@ function CommissionTile({ me, fmt, short, wide }) {
       icon={Award}
       value={fmt(me.earned)}
       valueColor={me.qualified ? 'var(--success)' : undefined}
-      aside={`${me.rate}% from ${short(me.target)}`}
-      sub={<>My sales {short(me.sales)}{me.qualified ? '' : ` · ${num(me.progress).toFixed(0)}%`}</>}
+      aside={me.qualified ? `${me.rate}% tier` : `Starts at ${short(me.target)}`}
+      sub={<>My sales {short(me.sales)}</>}
       progress={me.progress}
       barColor={color}
-      hint={me.qualified
-        ? `Target reached: ${me.rate}% on every sale this month`
-        : <><strong>{short(me.remaining)}</strong> more to unlock {short(me.atTarget)}+</>}
+      hint={me.topTier
+        ? `Top tier: ${me.rate}% on every sale this month`
+        : <><strong>{short(me.remaining)}</strong> more to reach {me.nextRate}% ({short(me.atNext)}+)</>}
     />
   )
 }
@@ -387,6 +387,7 @@ function BranchDetail({ row, detail, calendar, fmt, compact, me }) {
 
 /** Everyone's commission for the month, for the people who pay it out. */
 function TeamCommission({ team, totalEarned, fmt }) {
+  const short = useShortMoney()
   if (!team.length) return null
   return (
     <div className="card overview-panel" style={{ marginTop: 20 }}>
@@ -399,9 +400,9 @@ function TeamCommission({ team, totalEarned, fmt }) {
           <thead>
             <tr>
               <th>Name</th>
-              <th>Role</th>
               <th style={{ textAlign: 'right' }}>Sales</th>
-              <th style={{ minWidth: 160 }}>Target</th>
+              <th style={{ textAlign: 'right' }}>Tier</th>
+              <th style={{ minWidth: 170 }}>Next tier</th>
               <th style={{ textAlign: 'right' }}>Commission</th>
             </tr>
           </thead>
@@ -410,17 +411,21 @@ function TeamCommission({ team, totalEarned, fmt }) {
               <tr key={t.userId}>
                 <td style={{ fontWeight: 600 }}>
                   {t.name}
-                  {t.branchName && <div style={{ fontSize: 12, color: 'var(--text-light)', fontWeight: 400 }}>{t.branchName}</div>}
+                  <div style={{ fontSize: 12, color: 'var(--text-light)', fontWeight: 400 }}>
+                    {t.role.replace(/_/g, ' ').toLowerCase()}{t.branchName ? ` · ${t.branchName}` : ''}
+                  </div>
                 </td>
-                <td style={{ color: 'var(--text-muted)' }}>{t.role.replace(/_/g, ' ').toLowerCase()}</td>
                 <td style={{ textAlign: 'right' }}>{fmt(t.sales)}</td>
+                <td style={{ textAlign: 'right', fontWeight: 600 }}>{t.qualified ? `${t.rate}%` : '—'}</td>
                 <td>
-                  {t.hasRule ? (
-                    <>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>{num(t.progress).toFixed(0)}% of {fmt(t.target)} · {t.rate}%</div>
-                      <ProgressBar value={t.progress} color={t.qualified ? 'var(--success)' : progressColor(t.progress)} />
-                    </>
-                  ) : <span style={{ color: 'var(--text-light)' }}>No rule for this role</span>}
+                  {!t.hasRule ? <span style={{ color: 'var(--text-light)' }}>No commission</span>
+                    : t.topTier ? <span style={{ color: 'var(--success)', fontSize: 12.5 }}>Top tier</span>
+                    : (
+                      <>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>{short(t.remaining)} to {t.nextRate}% at {short(t.nextFrom)}</div>
+                        <ProgressBar value={t.progress} color={progressColor(t.progress)} />
+                      </>
+                    )}
                 </td>
                 <td style={{ textAlign: 'right', fontWeight: 700, color: t.qualified ? 'var(--success)' : 'var(--text-muted)' }}>{fmt(t.earned)}</td>
               </tr>
@@ -432,24 +437,84 @@ function TeamCommission({ team, totalEarned, fmt }) {
   )
 }
 
+/** "20,000 – 39,999.99 · 1%" lines, so the admin sees each band's range. */
+function tierRanges(tiers) {
+  const n = (v) => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })
+  return tiers.map((t, i) => {
+    const next = tiers[i + 1]
+    return { ...t, range: next ? `${n(t.from)} – ${n(next.from - 0.01)}` : `${n(t.from)} and above` }
+  })
+}
+
+/** Editable list of tiers: each row is where the band starts and its percent. */
+function TierEditor({ tiers, onChange }) {
+  const ranges = tierRanges(
+    tiers.filter((t) => t.from !== '' && Number(t.rate) > 0)
+      .map((t) => ({ from: Number(t.from), rate: Number(t.rate) }))
+      .sort((a, b) => a.from - b.from)
+  )
+  const set = (i, patch) => onChange(tiers.map((t, j) => (j === i ? { ...t, ...patch } : t)))
+  return (
+    <div>
+      <table className="data-table" style={{ marginBottom: 8 }}>
+        <thead>
+          <tr>
+            <th>Sales from</th>
+            <th style={{ width: 110 }}>Commission %</th>
+            <th style={{ width: 44 }} />
+          </tr>
+        </thead>
+        <tbody>
+          {tiers.map((t, i) => (
+            <tr key={i}>
+              <td><input type="number" min="0" step="0.01" value={t.from} placeholder="20000" onChange={(e) => set(i, { from: e.target.value })} /></td>
+              <td><input type="number" min="0" max="100" step="0.1" value={t.rate} placeholder="1" onChange={(e) => set(i, { rate: e.target.value })} /></td>
+              <td>
+                <button className="icon-btn danger" aria-label="Remove tier" onClick={() => onChange(tiers.filter((_, j) => j !== i))}>×</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <button className="btn btn-outline btn-sm" onClick={() => onChange([...tiers, { from: '', rate: '' }])}>Add tier</button>
+      {ranges.length > 0 && (
+        <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 10, lineHeight: 1.6 }}>
+          {ranges.map((r) => <div key={r.from}>{r.range}: <strong>{r.rate}%</strong> of all sales</div>)}
+          <div>Below {Number(ranges[0].from).toLocaleString('en-US')}: no commission</div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const asDraft = (tiers) => tiers.map((t) => ({ from: String(t.from), rate: String(t.rate) }))
+const fromDraft = (tiers) => tiers
+  .filter((t) => t.from !== '' || t.rate !== '')
+  .map((t) => ({ from: Number(t.from) || 0, rate: Number(t.rate) || 0 }))
+
 function CommissionRulesEditor({ onClose, onSaved }) {
   const { showError, showSuccess } = useAlert()
-  const [rows, setRows] = useState(null)
+  const [draft, setDraft] = useState(null) // { defaultTiers, builtInDefault, roles }
   const [saving, saveError, runSave] = useAsync()
 
   useEffect(() => {
     api.get('/branch-dashboard/commission/rules')
-      .then((d) => setRows(d.rules.map((r) => ({ ...r, target: r.set ? String(r.target) : '', rate: r.set ? String(r.rate) : '' }))))
+      .then((d) => setDraft({
+        defaultTiers: asDraft(d.defaultTiers),
+        builtInDefault: d.builtInDefault,
+        roles: d.roles.map((r) => ({ ...r, tiers: asDraft(r.tiers) })),
+      }))
       .catch((err) => { showError(err.message); onClose() })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const set = (role, patch) => setRows((rs) => rs.map((r) => (r.role === role ? { ...r, ...patch } : r)))
+  const setRole = (role, patch) => setDraft((d) => ({ ...d, roles: d.roles.map((r) => (r.role === role ? { ...r, ...patch } : r)) }))
 
   async function save() {
     await runSave(async () => {
       await api.put('/branch-dashboard/commission/rules', {
-        rules: rows.map((r) => ({ role: r.role, target: Number(r.target) || 0, rate: Number(r.rate) || 0 })),
+        defaultTiers: fromDraft(draft.defaultTiers),
+        roles: draft.roles.map((r) => ({ role: r.role, mode: r.mode, tiers: fromDraft(r.tiers) })),
       })
       showSuccess('Commission rules saved')
       onSaved()
@@ -466,39 +531,72 @@ function CommissionRulesEditor({ onClose, onSaved }) {
         <SaveBtn loading={saving} onClick={save} />
       </>}
     >
-      <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 0 }}>
-        Each month, anyone whose own sales reach their role&apos;s target earns the commission on <strong>all</strong> their sales that month.
-        For example, a 20,000 target at 2%: selling 25,000 earns 500, selling 19,000 earns nothing. Leave the commission empty for roles that earn none.
-      </p>
-      {!rows ? (
+      {!draft ? (
         <div style={{ padding: 24, color: 'var(--text-muted)' }}>Loading…</div>
       ) : (
-        <div className="table-container">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Role</th>
-                <th style={{ textAlign: 'right' }}>Monthly sales target</th>
-                <th style={{ textAlign: 'right' }}>Commission %</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.role}>
-                  <td style={{ fontWeight: 600 }}>{r.label}</td>
-                  <td style={{ textAlign: 'right' }}>
-                    <input type="number" min="0" step="0.01" value={r.target} placeholder="0.00"
-                      onChange={(e) => set(r.role, { target: e.target.value })} style={{ maxWidth: 160, textAlign: 'right' }} />
-                  </td>
-                  <td style={{ textAlign: 'right' }}>
-                    <input type="number" min="0" max="100" step="0.1" value={r.rate} placeholder="0"
-                      onChange={(e) => set(r.role, { rate: e.target.value })} style={{ maxWidth: 100, textAlign: 'right' }} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 0 }}>
+            A person&apos;s own sales for the month pick their tier, and that tier&apos;s percent is paid on <strong>all</strong> of those sales.
+            With the standard tiers, selling 45,000 earns 1.5% of 45,000 = 675.
+          </p>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
+            <h4 style={{ margin: 0 }}>Default tiers</h4>
+            <button className="btn btn-ghost btn-sm" onClick={() => setDraft((d) => ({ ...d, defaultTiers: asDraft(d.builtInDefault) }))}>
+              Reset to standard
+            </button>
+          </div>
+          <TierEditor tiers={draft.defaultTiers} onChange={(tiers) => setDraft((d) => ({ ...d, defaultTiers: tiers }))} />
+
+          <h4 style={{ margin: '20px 0 4px' }}>Who earns commission</h4>
+          <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: '0 0 8px' }}>
+            Tick the roles that earn commission. Ticked roles use the tiers above unless you give them their own.
+          </p>
+          <div className="table-container">
+            <table className="data-table">
+              <tbody>
+                {draft.roles.map((r) => {
+                  const ticked = r.mode !== 'NONE'
+                  return (
+                    <tr key={r.role}>
+                      <td>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={ticked}
+                            onChange={(e) => setRole(r.role, { mode: e.target.checked ? 'DEFAULT' : 'NONE' })}
+                          />
+                          {r.label}
+                        </label>
+                        {r.mode === 'OWN' && (
+                          <div style={{ marginTop: 10 }}>
+                            <TierEditor tiers={r.tiers} onChange={(tiers) => setRole(r.role, { tiers })} />
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ textAlign: 'right', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
+                        {r.mode === 'DEFAULT' && (
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            // Start from the default so only the differences need typing.
+                            onClick={() => setRole(r.role, { mode: 'OWN', tiers: r.tiers.length ? r.tiers : draft.defaultTiers })}
+                          >
+                            Own tiers
+                          </button>
+                        )}
+                        {r.mode === 'OWN' && (
+                          <button className="btn btn-ghost btn-sm" onClick={() => setRole(r.role, { mode: 'DEFAULT' })}>
+                            Use default tiers
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
       {saveError && <div className="error-message">{saveError}</div>}
     </Modal>

@@ -7,7 +7,16 @@ const { authenticate, checkPermission } = require("../middleware/auth");
 const { resolveReportBranches, isBranchAccessible } = require("../utils/branchScope");
 const { logAudit } = require("../utils/auditLogger");
 const { isMonthKey, monthKey, monthRange, roundMoney } = require("../utils/finance");
-const { monthCalendar, summarizeBranch, sumSummaries, commissionFor } = require("../utils/branchBudget");
+const {
+  monthCalendar,
+  summarizeBranch,
+  sumSummaries,
+  commissionFor,
+  tiersOf,
+  usesDefaultTiers,
+  normalizeTiers,
+  DEFAULT_COMMISSION_TIERS,
+} = require("../utils/branchBudget");
 const { ROLE_DEFAULTS } = require("../permissions");
 
 const router = express.Router();
@@ -316,45 +325,66 @@ async function canManageCommission(user) {
   return Boolean((await effectivePermsForUser(user.id, user.role))["commissions.manage"]);
 }
 
+const DEFAULT_ROLE = "DEFAULT";
+
+/**
+ * Only roles the admin ticked earn commission. A ticked role uses the default
+ * tiers (saved, else built in) unless it was given its own.
+ */
+async function loadCommissionTiers() {
+  const rules = await prisma.commissionRule.findMany();
+  const byRole = Object.fromEntries(rules.filter((r) => r.role !== DEFAULT_ROLE).map((r) => [r.role, r]));
+  const saved = rules.find((r) => r.role === DEFAULT_ROLE);
+  const defaults = saved ? tiersOf(saved) : DEFAULT_COMMISSION_TIERS;
+  const modeFor = (role) => {
+    const r = byRole[role];
+    if (!r) return "NONE";
+    if (usesDefaultTiers(r)) return "DEFAULT";
+    return tiersOf(r).length ? "OWN" : "NONE";
+  };
+  const tiersFor = (role) => {
+    const mode = modeFor(role);
+    return mode === "DEFAULT" ? defaults : mode === "OWN" ? tiersOf(byRole[role]) : [];
+  };
+  return { defaults, modeFor, tiersFor };
+}
+
 // The signed-in person's commission for the month, and everyone's for those who manage it.
 router.get("/commission", checkPermission("branch_dashboard.view"), async (req, res) => {
   try {
     const month = monthOf(req.query.month);
-    const rules = await prisma.commissionRule.findMany();
-    const ruleBy = Object.fromEntries(rules.map((r) => [r.role, r]));
+    const { tiersFor } = await loadCommissionTiers();
 
-    const mine = ruleBy[req.user.role];
-    const mySales = mine ? (await salesByUser(month, [req.user.id]))[req.user.id] : null;
-    const me = mine ? { role: req.user.role, ...commissionFor({ sales: mySales?.sales, rule: mine }) } : null;
+    const myTiers = tiersFor(req.user.role);
+    let me = null;
+    if (myTiers.length) {
+      const mySales = (await salesByUser(month, [req.user.id]))[req.user.id];
+      me = { role: req.user.role, ...commissionFor({ sales: mySales?.sales, tiers: myTiers }) };
+    }
 
     let team = null;
     if (await canManageCommission(req.user)) {
-      const [sales, users] = await Promise.all([
-        salesByUser(month),
-        prisma.user.findMany({
-          where: { isActive: true, role: { in: rules.map((r) => r.role) } },
-          select: { id: true, fullName: true, role: true, branch: { select: { name: true } } },
-        }),
-      ]);
-      // People who sold this month count too, even with no rule for their role.
-      const known = new Set(users.map((u) => u.id));
-      const extraIds = Object.keys(sales).map(Number).filter((id) => !known.has(id));
-      const extras = extraIds.length
-        ? await prisma.user.findMany({
-            where: { id: { in: extraIds } },
-            select: { id: true, fullName: true, role: true, branch: { select: { name: true } } },
-          })
-        : [];
-      team = [...users, ...extras]
-        .map((u) => ({
-          userId: u.id,
-          name: u.fullName,
-          role: u.role,
-          branchName: u.branch?.name?.trim() || null,
-          hasRule: Boolean(ruleBy[u.role]),
-          transactions: sales[u.id]?.transactions ?? 0,
-          ...commissionFor({ sales: sales[u.id]?.sales, rule: ruleBy[u.role] }),
-        }))
+      const sales = await salesByUser(month);
+      const sellerIds = Object.keys(sales).map(Number);
+      const users = await prisma.user.findMany({
+        where: { OR: [{ isActive: true }, { id: { in: sellerIds } }] },
+        select: { id: true, fullName: true, role: true, branch: { select: { name: true } } },
+      });
+      team = users
+        .map((u) => {
+          const tiers = tiersFor(u.role);
+          return {
+            userId: u.id,
+            name: u.fullName,
+            role: u.role,
+            branchName: u.branch?.name?.trim() || null,
+            hasRule: tiers.length > 0,
+            transactions: sales[u.id]?.transactions ?? 0,
+            ...commissionFor({ sales: sales[u.id]?.sales, tiers }),
+          };
+        })
+        // Leave out people with no commission who sold nothing this month.
+        .filter((t) => t.hasRule || t.sales > 0)
         .sort((a, b) => b.sales - a.sales);
     }
 
@@ -364,53 +394,73 @@ router.get("/commission", checkPermission("branch_dashboard.view"), async (req, 
   }
 });
 
-// Every role with its commission rule, set or not.
+// The default tiers and each role: ticked for the DEFAULT tiers, its OWN tiers, or NONE.
 router.get("/commission/rules", checkPermission("commissions.manage"), async (req, res) => {
   try {
-    const [roles, rules] = await Promise.all([allRoles(), prisma.commissionRule.findMany()]);
-    const by = Object.fromEntries(rules.map((r) => [r.role, r]));
+    const [roles, { defaults, modeFor, tiersFor }] = await Promise.all([allRoles(), loadCommissionTiers()]);
     res.json({
-      rules: roles.map((r) => ({
-        ...r,
-        target: by[r.role]?.target ?? 0,
-        rate: by[r.role]?.rate ?? 0,
-        set: Boolean(by[r.role]),
-      })),
+      defaultTiers: defaults,
+      builtInDefault: DEFAULT_COMMISSION_TIERS,
+      roles: roles.map((r) => {
+        const mode = modeFor(r.role);
+        return { ...r, mode, tiers: mode === "OWN" ? tiersFor(r.role) : [] };
+      }),
     });
   } catch (err) {
     send(res, err, "Could not load commission rules");
   }
 });
 
-// Save rules. Body: { rules: [{ role, target, rate }] }. A rate of 0 removes the role's rule.
+// Save the default tiers and each role's choice.
+// Body: { defaultTiers: [{ from, rate }], roles: [{ role, mode: "DEFAULT" | "OWN" | "NONE", tiers }] }.
 router.put("/commission/rules", checkPermission("commissions.manage"), async (req, res) => {
   try {
     const known = new Set((await allRoles()).map((r) => r.role));
-    const list = Array.isArray(req.body.rules) ? req.body.rules : [];
-    const clean = [];
-    for (const r of list) {
-      const role = String(r.role || "");
-      if (!known.has(role)) throw httpError(400, `Unknown role ${role}`);
-      const target = roundMoney(parseFloat(r.target || 0));
-      const rate = roundMoney(parseFloat(r.rate || 0));
-      if (!Number.isFinite(target) || target < 0) throw httpError(400, "Targets must be zero or more");
-      if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw httpError(400, "Commission must be between 0% and 100%");
-      clean.push({ role, target, rate });
+    const clean = (raw) => {
+      try { return normalizeTiers(raw); } catch (e) { throw httpError(400, e.message); }
+    };
+    const writes = [];
+    const saveRow = (role, tiers) => {
+      const first = tiers[0] || { from: 0, rate: 0 };
+      const data = { target: first.from, rate: first.rate, tiers };
+      return prisma.commissionRule.upsert({
+        where: { role },
+        update: data,
+        create: { role, ...data, createdById: req.user.id },
+      });
+    };
+
+    let defaultTiers = null;
+    if (req.body.defaultTiers !== undefined) {
+      defaultTiers = clean(req.body.defaultTiers);
+      writes.push(saveRow(DEFAULT_ROLE, defaultTiers));
     }
 
-    await prisma.$transaction(
-      clean.map((r) =>
-        r.rate === 0
-          ? prisma.commissionRule.deleteMany({ where: { role: r.role } })
-          : prisma.commissionRule.upsert({
-              where: { role: r.role },
-              update: { target: r.target, rate: r.rate },
-              create: { ...r, createdById: req.user.id },
-            })
-      )
-    );
-    logAudit(req, { action: "SET_COMMISSION_RULES", entity: "CommissionRule", details: { rules: clean } });
-    res.json({ saved: clean.length });
+    const roles = Array.isArray(req.body.roles) ? req.body.roles : [];
+    const summary = [];
+    for (const r of roles) {
+      const role = String(r.role || "");
+      if (!known.has(role)) throw httpError(400, `Unknown role ${role}`);
+      const mode = ["DEFAULT", "OWN", "NONE"].includes(r.mode) ? r.mode : "NONE";
+      if (mode === "NONE") {
+        writes.push(prisma.commissionRule.deleteMany({ where: { role } }));
+      } else if (mode === "DEFAULT") {
+        writes.push(prisma.commissionRule.upsert({
+          where: { role },
+          update: { target: 0, rate: 0, tiers: { useDefault: true } },
+          create: { role, target: 0, rate: 0, tiers: { useDefault: true }, createdById: req.user.id },
+        }));
+      } else {
+        const tiers = clean(r.tiers);
+        if (!tiers.length) throw httpError(400, `Add at least one tier for ${role}, or use the default tiers`);
+        writes.push(saveRow(role, tiers));
+      }
+      summary.push({ role, mode });
+    }
+
+    await prisma.$transaction(writes);
+    logAudit(req, { action: "SET_COMMISSION_RULES", entity: "CommissionRule", details: { defaultTiers, roles: summary } });
+    res.json({ saved: writes.length });
   } catch (err) {
     send(res, err, "Could not save commission rules");
   }
