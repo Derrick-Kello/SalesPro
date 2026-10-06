@@ -2676,6 +2676,22 @@ input, textarea, [contenteditable], .data-table, .receipt-print {
   max-width: 760px;
 }
 .data-table tr.pl-separate-row td { color: var(--text-muted); font-style: italic; }
+.pl-expenses-card { margin-bottom: 20px; padding: 22px 24px; }
+.pl-expenses-card:hover { box-shadow: none; transform: none; }
+.pl-expenses-value {
+  font-size: 34px;
+  font-weight: 800;
+  color: var(--text);
+  letter-spacing: -0.8px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.pl-expenses-note { margin-top: 8px; font-size: 13px; color: var(--text-muted); line-height: 1.45; }
+@media (max-width: 620px) {
+  .pl-expenses-card { padding: 18px; }
+  .pl-expenses-value { font-size: 26px; }
+}
 
 /* ── Notification bell ── */
 .notif-wrap { position: relative; }

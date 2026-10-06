@@ -53,6 +53,15 @@ export default function ProfitLossReportSection({ data, fmt }) {
 
   return (
     <>
+      <div className="stat-card pl-expenses-card">
+        <div className="stat-card-accent" />
+        <div className="stat-label">Total expenses</div>
+        <div className="pl-expenses-value">{fmt(data.totalExpenses)}</div>
+        <div className="pl-expenses-note">
+          Paid from branch overhead. Not part of the net profit calculation.
+        </div>
+      </div>
+
       {(data.purchaseCategoryMissing || data.purchaseReturnCategoryMissing) && (
         <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 16, maxWidth: 640 }}>
           Tip: create expense categories named <strong>Inventory Purchases</strong> and <strong>Purchase Returns</strong> under Expenses → Expense Categories to track those lines on this report.
