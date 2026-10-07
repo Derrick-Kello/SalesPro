@@ -53,15 +53,6 @@ export default function ProfitLossReportSection({ data, fmt }) {
 
   return (
     <>
-      <div className="stat-card pl-expenses-card">
-        <div className="stat-card-accent" />
-        <div className="stat-label">Total expenses</div>
-        <div className="pl-expenses-value">{fmt(data.totalExpenses)}</div>
-        <div className="pl-expenses-note">
-          Paid from branch overhead. Not part of the net profit calculation.
-        </div>
-      </div>
-
       {(data.purchaseCategoryMissing || data.purchaseReturnCategoryMissing) && (
         <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 16, maxWidth: 640 }}>
           Tip: create expense categories named <strong>Inventory Purchases</strong> and <strong>Purchase Returns</strong> under Expenses → Expense Categories to track those lines on this report.
@@ -129,6 +120,11 @@ export default function ProfitLossReportSection({ data, fmt }) {
           { label: 'Cost Price (CP)', value: fmt(data.costPrice) },
           { label: 'Overhead Cost', value: fmt(data.costPriceExpenses) },
           { label: 'Total Cost (CP + Overhead)', value: fmt(data.totalCost ?? data.costOfGoodsSold) },
+          {
+            label: 'Total Expenses',
+            value: fmt(data.totalExpenses),
+            sub: 'Paid from overhead. Not part of the net profit calculation.',
+          },
           { label: 'Calculated Profit (SP − Total Cost)', value: fmt(data.calculatedProfit ?? data.grossProfit), tone: 'success' },
           {
             label: 'Net Profit',

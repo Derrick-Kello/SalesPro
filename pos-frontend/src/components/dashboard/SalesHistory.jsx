@@ -246,6 +246,7 @@ export default function SalesHistory() {
               <th style={{ width: 44, textAlign: 'center' }}>#</th>
               <th>Sale #</th>
               <th>Date</th>
+              <th>Branch</th>
               <th>Cashier</th>
               <th>Customer</th>
               <th>Amount</th>
@@ -261,8 +262,8 @@ export default function SalesHistory() {
             </tr>
           </thead>
           <tbody>
-            {tableLoading && <LoadingRow cols={can('sales.delete') ? 16 : 15} />}
-            {!tableLoading && sales.length === 0 && <tr><td colSpan={can('sales.delete') ? 16 : 15} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>No sales found</td></tr>}
+            {tableLoading && <LoadingRow cols={can('sales.delete') ? 17 : 16} />}
+            {!tableLoading && sales.length === 0 && <tr><td colSpan={can('sales.delete') ? 17 : 16} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>No sales found</td></tr>}
             {!tableLoading && sales.map((s, idx) => (
               <tr key={s.id}>
                 {can('sales.delete') && (
@@ -279,6 +280,7 @@ export default function SalesHistory() {
                 <TableNumberCell index={idx} />
                 <td style={{ fontFamily: 'monospace', color: 'var(--text-muted)' }}>#{s.id}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{fmtDateTime(s.createdAt)}</td>
+                <td style={{ whiteSpace: 'nowrap' }}>{s.branch?.name || <span style={{ color: 'var(--text-light)' }}>—</span>}</td>
                 <td>{s.user.fullName}</td>
                 <td>{s.customer?.name || <span style={{ color: 'var(--text-light)' }}>Walk-in</span>}</td>
                 <td>{fmt(s.totalAmount)}</td>
@@ -347,6 +349,7 @@ export default function SalesHistory() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 24px', marginBottom: 20, fontSize: 13.5, background: 'var(--surface2)', padding: '14px 16px', borderRadius: 10, border: '1px solid var(--border)' }}>
             <div><span style={{ color: 'var(--text-muted)' }}>Date: </span><strong>{fmtDateTime(detail.createdAt)}</strong></div>
+            <div><span style={{ color: 'var(--text-muted)' }}>Branch: </span><strong>{detail.branch?.name || '—'}</strong></div>
             <div><span style={{ color: 'var(--text-muted)' }}>Cashier: </span><strong>{detail.user.fullName}</strong></div>
             <div><span style={{ color: 'var(--text-muted)' }}>Customer: </span><strong>{detail.customer?.name || 'Walk-in'}</strong></div>
             <div><span style={{ color: 'var(--text-muted)' }}>Payment: </span><strong>{detail.payment?.method?.replace('_', ' ') || '—'}</strong></div>
