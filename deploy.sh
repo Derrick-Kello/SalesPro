@@ -7,6 +7,8 @@
 #   ./deploy.sh "Your commit message"    # Deploys with custom commit message
 #   ./deploy.sh --skip-build             # Skip local frontend build verification
 #   ./deploy.sh --no-ai                  # Skip Claude and use the timestamp message
+#   ./deploy.sh --major                  # Big release: users press Update instead of
+#                                        # getting it automatically at their next login
 #
 # Env:
 #   DEPLOY_AI_TIMEOUT=90                 # Seconds to wait for Claude before falling back
@@ -51,6 +53,7 @@ echo -e "${CYAN}====================================================${NC}"
 COMMIT_MSG=""
 SKIP_BUILD=false
 USE_AI=true
+MAJOR_RELEASE=false
 
 for arg in "$@"; do
   case $arg in
@@ -62,11 +65,16 @@ for arg in "$@"; do
       USE_AI=false
       shift
       ;;
+    --major)
+      MAJOR_RELEASE=true
+      shift
+      ;;
     --help|-h)
       echo "Usage: ./deploy.sh [options] [\"commit message\"]"
       echo "Options:"
       echo "  --skip-build    Skip local npm run build verification"
       echo "  --no-ai         Use the timestamp commit message instead of asking Claude"
+      echo "  --major         Big release: users press Update instead of auto-updating at login"
       echo "  --help, -h      Show this help message"
       exit 0
       ;;
@@ -180,7 +188,16 @@ if [ -f .env ]; then
 fi
 cd "$ROOT_DIR"
 
-# 4. Verify Frontend Build (unless skipped)
+# 4. Mark the release. Routine releases install themselves at the next login
+#    behind a progress bar; major ones wait for the user to press Update.
+printf '{\n  "major": %s\n}\n' "$MAJOR_RELEASE" > "$ROOT_DIR/pos-frontend/release.json"
+if [ "$MAJOR_RELEASE" = true ]; then
+  log_warn "Major release: users will be asked to press Update."
+else
+  log_info "Routine release: users get it automatically at their next login."
+fi
+
+# 5. Verify Frontend Build (unless skipped)
 if [ "$SKIP_BUILD" = false ]; then
   log_info "Verifying frontend build (Vite)..."
   cd "$ROOT_DIR/pos-frontend"
@@ -191,7 +208,7 @@ else
   log_warn "Frontend build verification skipped by flag."
 fi
 
-# 5. Git Status Check
+# 6. Git Status Check
 CHANGES=$(git status --porcelain)
 if [ -z "$CHANGES" ]; then
   log_warn "No unstaged or uncommitted changes detected in working tree."
@@ -206,16 +223,17 @@ else
   git status -s
   echo ""
 
-  # 6. Stage changes
+  # 7. Stage changes
   log_info "Staging files for commit..."
   git add -u
   git add backend/prisma/
   git add backend/src/
   git add pos-frontend/src/
   git add pos-frontend/vite.config.js
+  git add pos-frontend/release.json
   git add deploy.sh 2>/dev/null || true
 
-  # 7. Commit changes
+  # 8. Commit changes
   if [ -z "$COMMIT_MSG" ] && [ "$USE_AI" = true ] && ! git diff --cached --quiet; then
     log_info "Asking Claude for a commit message (up to ${DEPLOY_AI_TIMEOUT:-90}s)..."
     set +e
@@ -245,7 +263,7 @@ else
   fi
 fi
 
-# 8. Push to GitHub
+# 9. Push to GitHub
 log_info "Pushing to GitHub (${CURRENT_BRANCH})..."
 git push origin "$CURRENT_BRANCH"
 log_success "Pushed to origin/${CURRENT_BRANCH} successfully!"

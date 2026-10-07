@@ -1,20 +1,46 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { readFileSync } from 'node:fs'
+
+const APP_BUILD = new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+
+/**
+ * Writes /version.json next to the app. Logged-in clients read it to decide
+ * whether a new release can be applied on its own at login, or is marked major
+ * (`./deploy.sh --major` sets release.json) and waits for the Update button.
+ * Not precached, so it always reflects what the server has now.
+ */
+function releaseManifest() {
+  return {
+    name: 'salespro-release-manifest',
+    apply: 'build',
+    generateBundle() {
+      let major = false
+      try {
+        major = Boolean(JSON.parse(readFileSync(new URL('./release.json', import.meta.url), 'utf8')).major)
+      } catch { /* no release.json: treat as a routine release */ }
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify({ build: APP_BUILD, major }),
+      })
+    },
+  }
+}
 
 export default defineConfig({
   // Lets the app show which build it is running — the quickest way to tell a
   // stale cached service worker from a genuinely missing feature.
   define: {
-    __APP_BUILD__: JSON.stringify(
-      new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
-    ),
+    __APP_BUILD__: JSON.stringify(APP_BUILD),
   },
   css: {
     postcss: {},
   },
   plugins: [
     react(),
+    releaseManifest(),
     VitePWA({
       // A till must never reload itself mid-sale — the cashier accepts updates.
       registerType: 'prompt',

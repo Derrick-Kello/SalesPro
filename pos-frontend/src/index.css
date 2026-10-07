@@ -2887,6 +2887,58 @@ body:has(.phone-tabbar) .pwa-update-bar {
   bottom: calc(12px + var(--tabbar-height) + var(--safe-bottom));
 }
 
+/* Routine update applied right after login. Covers the app so nothing is
+   started on the old version while it installs. */
+.pwa-auto-update {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--bg, #000) 70%, transparent);
+  backdrop-filter: blur(4px);
+}
+.pwa-auto-update-card {
+  width: 100%;
+  max-width: 380px;
+  padding: 24px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+}
+.pwa-auto-update-icon { color: var(--primary); animation: pwa-spin 1.2s linear infinite; }
+.pwa-auto-update-card h2 { margin: 10px 0 4px; font-size: 17px; font-weight: 700; color: var(--text); }
+.pwa-auto-update-card p { margin: 0 0 16px; font-size: 13.5px; color: var(--text-muted); }
+.pwa-auto-update-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.pwa-auto-update-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 300ms ease-out;
+}
+.pwa-auto-update-meta {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+@keyframes pwa-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .pwa-auto-update-icon { animation: none; }
+  .pwa-auto-update-fill { transition: none; }
+}
+
 /* Group tabs open their pages in a bottom sheet. */
 .sheet-menu { list-style: none; margin: 0; padding: 0; }
 .sheet-menu li + li { border-top: 1px solid var(--border); }
