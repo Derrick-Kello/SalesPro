@@ -30,8 +30,9 @@ async function warehouseForUserOr404(req, res, idParam) {
   return null;
 }
 
-// GET is accessible to ADMIN and MANAGER (needed for transfers page)
-router.get("/", authorize("ADMIN", "MANAGER"), async (req, res) => {
+// GET is accessible to ADMIN, MANAGER and BRANCH_MANAGER (needed for transfers page).
+// resolveWarehouseWhere limits non-admins to their own and shared warehouses.
+router.get("/", authorize("ADMIN", "MANAGER", "BRANCH_MANAGER"), async (req, res) => {
   try {
     const warehouses = await prisma.warehouse.findMany({
       where: resolveWarehouseWhere(req),

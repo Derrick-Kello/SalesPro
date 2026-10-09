@@ -7,6 +7,7 @@ import { useAsync } from '../../hooks/useAsync'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
 import { Plus, ArrowRight, Trash2, Search, ChevronLeft, Pencil, Eye } from 'lucide-react'
 import { usePermissions } from '../../context/PermissionContext'
+import { useBranch } from '../../context/BranchContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { useAlert } from '../../context/AlertContext'
 import { fmtDateTime, toDatetimeLocalValue } from '../../utils/dateFormat'
@@ -73,8 +74,11 @@ export default function Transfers() {
   const canDelete = can('transfers.delete')
   const canEdit = can('transfers.edit')
   const canBackdate = can('transfers.backdate')
+  const { selectedBranchId } = useBranch()
   const [transfers, setTransfers]       = useState([])
   const [branches, setBranches]         = useState([])
+  const [myBranches, setMyBranches]     = useState([])
+  const [filterBranch, setFilterBranch] = useState('')
   const [warehouses, setWarehouses]     = useState([])
   const [products, setProducts]         = useState([])
   const [modal, setModal]               = useState(false)
@@ -136,11 +140,13 @@ export default function Transfers() {
   async function load(silent) {
     if (!silent) setTableLoading(true)
     try {
+      const branchId = filterBranch || selectedBranchId
+      // Only the transfer list is required; a lookup the user cannot read must not blank the table.
       const [tr, br, wh, pr] = await Promise.all([
-        api.get('/transfers'),
-        api.get('/branches'),
-        api.get('/warehouses'),
-        api.get('/products'),
+        api.get(`/transfers${branchId ? `?branchId=${branchId}` : ''}`),
+        api.get('/branches').catch(() => []),
+        api.get('/warehouses').catch(() => []),
+        api.get('/products').catch(() => []),
       ])
       setTransfers(tr); setBranches(br); setWarehouses(wh); setProducts(pr)
     } catch (err) {
@@ -148,7 +154,14 @@ export default function Transfers() {
     } finally { if (!silent) setTableLoading(false) }
   }
 
-  useEffect(() => { load() }, [])
+  useEffect(() => { setFilterBranch('') }, [selectedBranchId])
+  useEffect(() => { load() }, [selectedBranchId, filterBranch])
+  useEffect(() => {
+    // Admins get every branch; everyone else the branches they are assigned to
+    api.get('/branches?assignedOnly=true')
+      .then((br) => setMyBranches(Array.isArray(br) ? br.filter((b) => b.isActive !== false) : []))
+      .catch(() => setMyBranches([]))
+  }, [])
   useTabRefresh('transfers', () => load(true))
 
   function openModal() {
@@ -383,6 +396,15 @@ export default function Transfers() {
         </button>
       </div>
 
+      {myBranches.length > 1 && !selectedBranchId && (
+        <div className="date-filters" style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <select value={filterBranch} onChange={e => setFilterBranch(e.target.value)} style={{ minWidth: 160 }} aria-label="Filter by branch">
+            <option value="">All Branches</option>
+            {myBranches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        </div>
+      )}
+
       {canDelete && (
         <TableBulkBar selectedCount={selectedIds.length} onDelete={deleteSelected} onClear={clear} deleting={bulkDeleting} />
       )}
@@ -404,7 +426,7 @@ export default function Transfers() {
           <tbody>
             {tableLoading && <LoadingRow cols={colCount} />}
             {!tableLoading && groups.length === 0 && (
-              <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>No transfers yet</td></tr>
+              <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>{filterBranch || selectedBranchId ? 'No transfers for this branch' : 'No transfers yet'}</td></tr>
             )}
             {!tableLoading && groups.map((g, idx) => {
               const t = g.first

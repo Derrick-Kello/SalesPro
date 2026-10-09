@@ -3,6 +3,7 @@ const prisma = require("../prisma/client");
 const transactionOptions = require("../prisma/transactionOptions");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { logAudit } = require("../utils/auditLogger");
+const { resolveTransferWhere } = require("../utils/branchScope");
 
 const router = express.Router();
 router.use(authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"));
@@ -486,9 +487,10 @@ router.patch("/bulk-edit", checkPermission("transfers.edit"), async (req, res) =
   }
 });
 
-router.get("/", async (req, res) => {
+router.get("/", checkPermission("transfers.view"), async (req, res) => {
   try {
     const transfers = await prisma.stockTransfer.findMany({
+      where: resolveTransferWhere(req),
       include: transferInclude,
       orderBy: { createdAt: "desc" },
     });

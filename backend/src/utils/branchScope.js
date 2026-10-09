@@ -100,6 +100,26 @@ function resolveReportBranches(req) {
   return { branchIds: allowed, single: allowed.length === 1 ? allowed[0] : null };
 }
 
+/**
+ * Prisma `where` for StockTransfer. A transfer belongs to a branch when the
+ * branch, or a warehouse linked to it, is the source or the destination.
+ * Branch choice follows resolveReportBranches: an admin with no filter sees
+ * every transfer, anyone else sees the branch they picked or all of theirs.
+ */
+function resolveTransferWhere(req) {
+  const { branchIds } = resolveReportBranches(req);
+  if (branchIds === null) return {};
+  const match = branchIds.length === 1 ? branchIds[0] : { in: branchIds };
+  return {
+    OR: [
+      { fromBranchId: match },
+      { toBranchId: match },
+      { fromWarehouse: { branchId: match } },
+      { toWarehouse: { branchId: match } },
+    ],
+  };
+}
+
 // Raw SQL WHERE clause snippet (e.g. ` AND "branchId" = 1` or ` AND s."branchId" IN (1, 2)`)
 function resolveBranchSqlFilter(req, fieldName = "branchId", tablePrefix = "") {
   const pfx = tablePrefix ? `${tablePrefix}.` : "";
@@ -197,6 +217,7 @@ module.exports = {
   resolveBranchWhere,
   resolveBranchSqlFilter,
   resolveReportBranches,
+  resolveTransferWhere,
   resolveWarehouseScope,
   resolveWarehouseWhere,
   canAccessWarehouse,
