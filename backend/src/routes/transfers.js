@@ -4,6 +4,8 @@ const transactionOptions = require("../prisma/transactionOptions");
 const { authenticate, authorize, checkPermission } = require("../middleware/auth");
 const { logAudit } = require("../utils/auditLogger");
 const { resolveTransferWhere } = require("../utils/branchScope");
+const { notify, recipientsFor } = require("../utils/notify");
+const receipt = require("../utils/transferReceipt");
 
 const router = express.Router();
 router.use(authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"));
@@ -20,8 +22,9 @@ const transferInclude = {
   fromBranch: { select: { name: true } },
   toBranch: { select: { name: true } },
   fromWarehouse: { select: { name: true } },
-  toWarehouse: { select: { name: true } },
+  toWarehouse: { select: { name: true, branchId: true } },
   transferredBy: { select: { fullName: true } },
+  receivedBy: { select: { fullName: true } },
 };
 
 function parseTransferLocations(body) {
@@ -59,6 +62,41 @@ function parseTransferLocations(body) {
   }
 
   return { fromBr, fromWh, toBr, toWh, hasFromBr, hasFromWh, hasToBr, hasToWh };
+}
+
+/**
+ * Whether a new transfer to these locations waits for the receiving branch.
+ * Returns the receivers too, so they can be told about it.
+ */
+async function resolveReceipt({ toBr, toWh, hasToBr }) {
+  let branchId = hasToBr ? toBr : null;
+  if (!hasToBr) {
+    const wh = await prisma.warehouse.findUnique({ where: { id: toWh }, select: { branchId: true } });
+    branchId = wh?.branchId ?? null;
+  }
+  const receivers = await receipt.receiversForBranch(prisma, branchId);
+  return { pending: receivers.length > 0, receivers };
+}
+
+function placeName(t, side) {
+  const wh = side === "from" ? t.fromWarehouse : t.toWarehouse;
+  const br = side === "from" ? t.fromBranch : t.toBranch;
+  return wh?.name ? `${wh.name} (warehouse)` : br?.name || "another location";
+}
+
+/** Tell the receivers a transfer is waiting for them. Never throws. */
+function announcePending(transfers, receivers) {
+  const first = transfers[0];
+  if (!first || !receivers.length) return;
+  const units = transfers.reduce((sum, t) => sum + t.quantity, 0);
+  const what = transfers.length > 1 ? `${transfers.length} products (${units} units)` : `${units} units`;
+  notify(receivers, {
+    type: "TRANSFER_PENDING",
+    title: `Transfer from ${placeName(first, "from")} is waiting for you`,
+    body: `${what} sent by ${first.transferredBy?.fullName || "a colleague"}. Tick off what arrived to add it to ${placeName(first, "to")}.`,
+    link: "transfers",
+    dedupeKey: `transfer-pending:${first.batchId ? `b${first.batchId}` : `t${first.id}`}`,
+  }).catch((err) => console.error("[transfer notify]", err.message));
 }
 
 const EARLIEST_TRANSFER_DATE = new Date("2000-01-01T00:00:00.000Z");
@@ -114,6 +152,7 @@ async function executeTransferInTransaction(
     transferredById,
     createdAt,
     batchId,
+    pending = false,
   }
 ) {
   const pid = parseInt(productId, 10);
@@ -176,26 +215,9 @@ async function executeTransferInTransaction(
     });
   }
 
-  if (hasToWh) {
-    await tx.warehouseInventory.upsert({
-      where: {
-        warehouseId_productId: { warehouseId: toWh, productId: pid },
-      },
-      update: { quantity: { increment: qty } },
-      create: { warehouseId: toWh, productId: pid, quantity: qty },
-    });
-  } else {
-    await tx.branchInventory.upsert({
-      where: { branchId_productId: { branchId: toBr, productId: pid } },
-      update: { quantity: { increment: qty } },
-      create: { branchId: toBr, productId: pid, quantity: qty },
-    });
-    await tx.product
-      .update({
-        where: { id: pid },
-        data: { branches: { connect: { id: toBr } } },
-      })
-      .catch(() => {});
+  // A pending transfer reaches the destination only when the receiver confirms it.
+  if (!pending) {
+    await addToDestination(tx, { toBranchId: hasToBr ? toBr : null, toWarehouseId: hasToWh ? toWh : null }, pid, qty);
   }
 
   return tx.stockTransfer.create({
@@ -212,10 +234,35 @@ async function executeTransferInTransaction(
       transferredById,
       note,
       batchId: batchId ?? null,
+      status: pending ? receipt.PENDING : receipt.RECEIVED,
       ...(createdAt ? { createdAt } : {}),
     },
     include: transferInclude,
   });
+}
+
+/** Put `qty` units into the destination's stock and list the product there. */
+async function addToDestination(tx, { toBranchId, toWarehouseId }, productId, qty) {
+  if (qty <= 0) return;
+  if (toWarehouseId) {
+    await tx.warehouseInventory.upsert({
+      where: { warehouseId_productId: { warehouseId: toWarehouseId, productId } },
+      update: { quantity: { increment: qty } },
+      create: { warehouseId: toWarehouseId, productId, quantity: qty },
+    });
+    return;
+  }
+  await tx.branchInventory.upsert({
+    where: { branchId_productId: { branchId: toBranchId, productId } },
+    update: { quantity: { increment: qty } },
+    create: { branchId: toBranchId, productId, quantity: qty },
+  });
+  await tx.product
+    .update({
+      where: { id: productId },
+      data: { branches: { connect: { id: toBranchId } } },
+    })
+    .catch(() => {});
 }
 
 function sourceOf(t) {
@@ -262,11 +309,34 @@ async function changeStock(tx, loc, productId, delta) {
  * Change how many units a recorded transfer moved. Only the difference moves:
  * a bigger quantity takes more from the source, a smaller one sends the extra
  * back from the destination. Either side must still hold the stock.
+ *
+ * A pending transfer has nothing at the destination yet, so only the source
+ * changes. A transfer someone has confirmed is locked: its counts are what the
+ * receiver signed off, so a correction means deleting it and sending again.
  */
 async function changeTransferQuantity(tx, transfer, newQty) {
   const delta = newQty - transfer.quantity;
   if (delta === 0) return;
   const name = transfer.product?.name || `product #${transfer.productId}`;
+
+  if (transfer.receivedById != null) {
+    throw new ClientTransferError({
+      message: `${name} was already confirmed by the receiving branch. Delete the transfer and send it again to change the quantity.`,
+    });
+  }
+
+  if (transfer.status === receipt.PENDING) {
+    if (delta > 0) {
+      const available = await stockAt(tx, sourceOf(transfer), transfer.productId);
+      if (available < delta) {
+        throw new ClientTransferError({
+          message: `Not enough stock at the source to raise ${name} by ${delta}. Available: ${available}.`,
+        });
+      }
+    }
+    await changeStock(tx, sourceOf(transfer), transfer.productId, -delta);
+    return;
+  }
 
   if (delta > 0) {
     const available = await stockAt(tx, sourceOf(transfer), transfer.productId);
@@ -292,6 +362,7 @@ router.post("/", checkPermission("transfers.create"), async (req, res) => {
   try {
     const locations = parseTransferLocations(req.body);
     const createdAt = await resolveTransferDate(req);
+    const { pending, receivers } = await resolveReceipt(locations);
     const transfer = await prisma.$transaction(
       async (tx) =>
         executeTransferInTransaction(tx, {
@@ -301,11 +372,13 @@ router.post("/", checkPermission("transfers.create"), async (req, res) => {
           note: req.body.note || null,
           transferredById: req.user.id,
           createdAt,
+          pending,
         }),
       transactionOptions
     );
 
     res.status(201).json(transfer);
+    if (pending) announcePending([transfer], receivers);
 
     logAudit(req, {
       action: "CREATE_TRANSFER",
@@ -318,6 +391,7 @@ router.post("/", checkPermission("transfers.create"), async (req, res) => {
         fromWarehouseId: transfer.fromWarehouseId,
         toBranchId: transfer.toBranchId,
         toWarehouseId: transfer.toWarehouseId,
+        status: transfer.status,
         ...(createdAt ? { backdatedTo: createdAt.toISOString() } : {}),
       },
       branchId: transfer.toBranchId || transfer.fromBranchId || null,
@@ -341,6 +415,7 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
     const locations = parseTransferLocations(req.body);
     const note = req.body.note != null ? String(req.body.note).trim() || null : null;
     const createdAt = await resolveTransferDate(req);
+    const { pending, receivers } = await resolveReceipt(locations);
 
     const transfers = await prisma.$transaction(
       async (tx) => {
@@ -373,6 +448,7 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
               transferredById: req.user.id,
               createdAt,
               batchId: batch?.id,
+              pending,
             })
           );
         }
@@ -381,7 +457,13 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
       transactionOptions
     );
 
-    res.status(201).json({ created: transfers.length, batchId: transfers[0]?.batchId ?? null, transfers });
+    res.status(201).json({
+      created: transfers.length,
+      batchId: transfers[0]?.batchId ?? null,
+      status: pending ? receipt.PENDING : receipt.RECEIVED,
+      transfers,
+    });
+    if (pending) announcePending(transfers, receivers);
 
     logAudit(req, {
       action: "BULK_TRANSFER",
@@ -393,6 +475,7 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
         fromWarehouseId: locations.fromWh,
         toBranchId: locations.toBr,
         toWarehouseId: locations.toWh,
+        status: pending ? receipt.PENDING : receipt.RECEIVED,
         ...(createdAt ? { backdatedTo: createdAt.toISOString() } : {}),
       },
       branchId: locations.toBr || locations.fromBr || null,
@@ -489,14 +572,143 @@ router.patch("/bulk-edit", checkPermission("transfers.edit"), async (req, res) =
 
 router.get("/", checkPermission("transfers.view"), async (req, res) => {
   try {
-    const transfers = await prisma.stockTransfer.findMany({
-      where: resolveTransferWhere(req),
-      include: transferInclude,
-      orderBy: { createdAt: "desc" },
-    });
-    res.json(transfers);
-  } catch {
+    const [transfers, scope] = await Promise.all([
+      prisma.stockTransfer.findMany({
+        where: resolveTransferWhere(req),
+        include: transferInclude,
+        orderBy: { createdAt: "desc" },
+      }),
+      receipt.receiveScopeFor(prisma, req.user),
+    ]);
+    res.json(
+      transfers.map((t) => ({
+        ...t,
+        receivedQty: receipt.receivedQty(t),
+        missingQty: receipt.missingQty(t),
+        canReceive: receipt.canReceive(scope, t),
+      }))
+    );
+  } catch (err) {
+    console.error("[GET /transfers]", err.message);
     res.status(500).json({ error: "Could not fetch transfers" });
+  }
+});
+
+/**
+ * Confirm what arrived on pending transfers. Body:
+ * { lines: [{ id, receivedQuantity }], note? }. Each line adds the received
+ * units to the destination; the rest stays on the transfer as missing. Only
+ * the receiving branch's primary users (or an admin) can confirm.
+ */
+router.post("/receive", checkPermission("transfers.receive"), async (req, res) => {
+  const lines = Array.isArray(req.body?.lines) ? req.body.lines : [];
+  if (!lines.length) {
+    return res.status(400).json({ error: "lines must be a non-empty array" });
+  }
+  const note = req.body.note != null ? String(req.body.note).trim() || null : null;
+
+  try {
+    const scope = await receipt.receiveScopeFor(prisma, req.user);
+    const receivedAt = new Date();
+
+    const confirmed = await prisma.$transaction(
+      async (tx) => {
+        const out = [];
+        const seen = new Set();
+        for (const line of lines) {
+          const id = parseInt(line?.id, 10);
+          if (!Number.isFinite(id) || id <= 0) {
+            throw new ClientTransferError({ message: "Each line needs a transfer id" });
+          }
+          if (seen.has(id)) throw new ClientTransferError({ message: `Transfer #${id} is listed twice` });
+          seen.add(id);
+
+          // eslint-disable-next-line no-await-in-loop
+          const transfer = await tx.stockTransfer.findUnique({ where: { id }, include: transferInclude });
+          if (!transfer) throw new ClientTransferError({ http: 404, message: `Transfer #${id} not found` });
+          const name = transfer.product?.name || `Transfer #${id}`;
+          if (transfer.status !== receipt.PENDING) {
+            throw new ClientTransferError({ http: 409, message: `${name} has already been confirmed` });
+          }
+          if (!receipt.canReceive(scope, transfer)) {
+            throw new ClientTransferError({
+              http: 403,
+              message: `${name} is going to a branch you are not the primary receiver for`,
+            });
+          }
+
+          const parsed = receipt.parseReceivedQuantity(line.receivedQuantity, transfer.quantity);
+          if (parsed.error) throw new ClientTransferError({ message: `${name}: received quantity ${parsed.error}` });
+
+          // Claim the row before touching stock, so a second confirm that raced
+          // this one changes nothing.
+          // eslint-disable-next-line no-await-in-loop
+          const { count } = await tx.stockTransfer.updateMany({
+            where: { id, status: receipt.PENDING },
+            data: {
+              status: receipt.RECEIVED,
+              receivedQuantity: parsed.value,
+              receivedAt,
+              receivedById: req.user.id,
+              receiveNote: note,
+            },
+          });
+          if (!count) throw new ClientTransferError({ http: 409, message: `${name} has already been confirmed` });
+
+          // eslint-disable-next-line no-await-in-loop
+          await addToDestination(tx, transfer, transfer.productId, parsed.value);
+          out.push({ ...transfer, receivedQuantity: parsed.value, status: receipt.RECEIVED });
+        }
+        return out;
+      },
+      transactionOptions
+    );
+
+    const short = confirmed.filter((t) => receipt.missingQty(t) > 0);
+    const missingUnits = short.reduce((sum, t) => sum + receipt.missingQty(t), 0);
+    const missingValue = short.reduce((sum, t) => sum + receipt.missingQty(t) * (t.costPrice || 0), 0);
+
+    res.json({ confirmed: confirmed.length, missingUnits, missingValue });
+
+    const first = confirmed[0];
+    logAudit(req, {
+      action: "RECEIVE_TRANSFER",
+      entity: "StockTransfer",
+      entityId: confirmed.map((t) => t.id).join(","),
+      details: {
+        lines: confirmed.map((t) => ({ id: t.id, sent: t.quantity, received: t.receivedQuantity })),
+        missingUnits,
+        missingValue,
+        ...(note ? { note } : {}),
+      },
+      branchId: receipt.destinationBranchId(first),
+    });
+
+    if (short.length) {
+      const sentBy = [...new Set(confirmed.map((t) => t.transferredById))];
+      const listed = short
+        .slice(0, 3)
+        .map((t) => `${t.product?.name || "item"} (${receipt.missingQty(t)} of ${t.quantity})`)
+        .join(", ");
+      recipientsFor("transfers.edit")
+        .then((ids) =>
+          notify([...new Set([...ids, ...sentBy])].filter((id) => id !== req.user.id), {
+            type: "TRANSFER_SHORT",
+            severity: "danger",
+            title: `${missingUnits} units missing from a transfer to ${placeName(first, "to")}`,
+            body: `${req.user.fullName || "The receiver"} confirmed the transfer from ${placeName(first, "from")} with items missing: ${listed}${short.length > 3 ? ` and ${short.length - 3} more` : ""}.`,
+            link: "transfers",
+            dedupeKey: `transfer-short:${first.batchId ? `b${first.batchId}` : `t${first.id}`}`,
+          })
+        )
+        .catch((err) => console.error("[transfer notify]", err.message));
+    }
+  } catch (err) {
+    if (err instanceof ClientTransferError) {
+      return res.status(err.http ?? 400).json({ error: err.message });
+    }
+    console.error("[POST /transfers/receive]", err);
+    res.status(500).json({ error: "Could not confirm the transfer" });
   }
 });
 
@@ -532,15 +744,17 @@ router.delete("/:id", checkPermission("transfers.delete"), async (req, res) => {
           });
         }
 
-        // Remove goods that landed at destination (reverse destination increment)
-        if (transfer.toWarehouseId) {
+        // Remove goods that landed at destination (reverse destination increment).
+        // A pending transfer never reached it; a confirmed one only got what arrived.
+        const landed = receipt.receivedQty(transfer);
+        if (landed > 0 && transfer.toWarehouseId) {
           const destWi = await tx.warehouseInventory.findUnique({
             where: {
               warehouseId_productId: { warehouseId: transfer.toWarehouseId, productId: pid },
             },
           });
           if (destWi) {
-            const newQty = Math.max(0, destWi.quantity - qty);
+            const newQty = Math.max(0, destWi.quantity - landed);
             await tx.warehouseInventory.update({
               where: {
                 warehouseId_productId: { warehouseId: transfer.toWarehouseId, productId: pid },
@@ -549,14 +763,14 @@ router.delete("/:id", checkPermission("transfers.delete"), async (req, res) => {
             });
           }
         }
-        if (transfer.toBranchId) {
+        if (landed > 0 && transfer.toBranchId) {
           const destInv = await tx.branchInventory.findUnique({
             where: {
               branchId_productId: { branchId: transfer.toBranchId, productId: pid },
             },
           });
           if (destInv) {
-            const newQty = Math.max(0, destInv.quantity - qty);
+            const newQty = Math.max(0, destInv.quantity - landed);
             await tx.branchInventory.update({
               where: {
                 branchId_productId: { branchId: transfer.toBranchId, productId: pid },

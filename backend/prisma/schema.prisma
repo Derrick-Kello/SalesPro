@@ -172,6 +172,13 @@ model StockTransfer {
   transferredById  Int
   note             String?
   batchId          Int?
+  /// PENDING: left the source, waiting for the receiving branch to confirm. RECEIVED: settled.
+  status           String   @default("RECEIVED")
+  /// Units confirmed at the destination. NULL on a RECEIVED row means all of `quantity` arrived.
+  receivedQuantity Int?
+  receivedAt       DateTime?
+  receivedById     Int?
+  receiveNote      String?
   createdAt        DateTime @default(now())
 
   product        Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -180,9 +187,11 @@ model StockTransfer {
   toBranch       Branch?   @relation("ToBranch", fields: [toBranchId], references: [id])
   toWarehouse    Warehouse? @relation("ToWarehouse", fields: [toWarehouseId], references: [id])
   transferredBy  User      @relation(fields: [transferredById], references: [id])
+  receivedBy     User?     @relation("TransferReceivedBy", fields: [receivedById], references: [id], onDelete: SetNull)
   batch          StockTransferBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
 
   @@index([batchId])
+  @@index([status])
   @@map("stock_transfers")
 }
 
@@ -215,6 +224,7 @@ model User {
   branches      Branch[]        @relation("UserBranches")
   sales         Sale[]
   stockTransfers StockTransfer[]
+  receivedTransfers StockTransfer[] @relation("TransferReceivedBy")
   warehouseStockReceipts WarehouseStockReceipt[]
   auditLogs              AuditLog[]
   createdBranches        Branch[]          @relation("BranchCreatedBy")
@@ -702,7 +712,7 @@ model SalaryPayout {
 model Notification {
   id        Int       @id @default(autoincrement())
   userId    Int
-  /// OVERHEAD_SHORT | CATEGORY_OVERSPENT | OVERHEAD_OVERALLOCATED | PAYDAY
+  /// OVERHEAD_SHORT | CATEGORY_OVERSPENT | OVERHEAD_OVERALLOCATED | PAYDAY | TRANSFER_PENDING | TRANSFER_SHORT
   type      String
   title     String
   body      String?

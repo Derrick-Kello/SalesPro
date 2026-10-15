@@ -5,7 +5,7 @@ import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
-import { Plus, ArrowRight, Trash2, Search, ChevronLeft, Pencil, Eye } from 'lucide-react'
+import { Plus, ArrowRight, Trash2, Search, ChevronLeft, Pencil, Eye, ClipboardCheck } from 'lucide-react'
 import { usePermissions } from '../../context/PermissionContext'
 import { useBranch } from '../../context/BranchContext'
 import { useCurrency } from '../../context/CurrencyContext'
@@ -28,6 +28,25 @@ const EMPTY = {
   backdate: false,
   transferDate: '',
   lines: [],
+}
+
+const STATUS_FILTERS = [
+  { key: '', label: 'All statuses' },
+  { key: 'pending', label: 'Awaiting confirmation' },
+  { key: 'received', label: 'Received in full' },
+  { key: 'missing', label: 'Items missing' },
+]
+
+function StatusBadge({ g }) {
+  if (g.pending) {
+    return <span className="badge badge-warning" style={{ whiteSpace: 'nowrap' }}>Awaiting confirmation</span>
+  }
+  const by = g.first.receivedBy?.fullName
+  const title = by ? `Confirmed by ${by}${g.first.receivedAt ? ` on ${fmtDateTime(g.first.receivedAt)}` : ''}` : undefined
+  if (g.missing > 0) {
+    return <span className="badge badge-danger" title={title} style={{ whiteSpace: 'nowrap' }}>{g.missing} missing</span>
+  }
+  return <span className="badge badge-success" title={title} style={{ whiteSpace: 'nowrap' }}>{by ? 'Confirmed' : 'Received'}</span>
 }
 
 function LocationSelector({ label, type, onTypeChange, branchValue, onBranchChange, warehouseValue, onWarehouseChange, branches, warehouses, excludeBranchId }) {
@@ -70,7 +89,7 @@ function LocationSelector({ label, type, onTypeChange, branchValue, onBranchChan
 export default function Transfers() {
   const { can } = usePermissions()
   const { fmt } = useCurrency()
-  const { showError } = useAlert()
+  const { showError, showSuccess } = useAlert()
   const canDelete = can('transfers.delete')
   const canEdit = can('transfers.edit')
   const canBackdate = can('transfers.backdate')
@@ -92,6 +111,10 @@ export default function Transfers() {
   const [editGroup, setEditGroup]       = useState(null)
   const [editForm, setEditForm]         = useState({ lines: [], note: '', changeDate: false, transferDate: '' })
   const [editSaving, editError, runEdit, setEditError] = useAsync()
+  const [statusFilter, setStatusFilter] = useState('')
+  const [receiveGroup, setReceiveGroup] = useState(null)
+  const [receiveForm, setReceiveForm]   = useState({ lines: [], note: '' })
+  const [receiving, receiveError, runReceive, setReceiveError] = useAsync()
 
   const productMap = useMemo(() => {
     const m = {}
@@ -284,12 +307,13 @@ export default function Transfers() {
         ...(backdated ? { transferDate: new Date(form.transferDate).toISOString() } : {}),
       }
 
-      if (lines.length === 1) {
-        await api.post('/transfers', { ...payload, productId: lines[0].productId, quantity: lines[0].quantity })
-      } else {
-        await api.post('/transfers/bulk', payload)
-      }
+      const result = lines.length === 1
+        ? await api.post('/transfers', { ...payload, productId: lines[0].productId, quantity: lines[0].quantity })
+        : await api.post('/transfers/bulk', payload)
 
+      if (result?.status === 'PENDING') {
+        showSuccess('Stock has left the source. It is added to the destination once their receiver ticks off what arrived.', 'Transfer sent')
+      }
       closeModal()
       setForm(EMPTY)
       load(true)
@@ -321,16 +345,97 @@ export default function Transfers() {
       if (!map.has(key)) map.set(key, { key, batchId: t.batchId || null, first: t, lines: [] })
       map.get(key).lines.push(t)
     }
-    return [...map.values()].map((g) => ({
-      ...g,
-      qty: g.lines.reduce((sum, t) => sum + (t.quantity || 0), 0),
-      value: g.lines.reduce((sum, t) => sum + (t.totalValue || 0), 0),
-    }))
+    return [...map.values()].map((g) => {
+      const pending = g.lines.some((t) => t.status === 'PENDING')
+      return {
+        ...g,
+        qty: g.lines.reduce((sum, t) => sum + (t.quantity || 0), 0),
+        value: g.lines.reduce((sum, t) => sum + (t.totalValue || 0), 0),
+        pending,
+        canReceive: pending && g.lines.every((t) => t.status !== 'PENDING' || t.canReceive),
+        confirmed: g.lines.some((t) => t.receivedById),
+        missing: g.lines.reduce((sum, t) => sum + (t.missingQty || 0), 0),
+        missingValue: g.lines.reduce((sum, t) => sum + (t.missingQty || 0) * (t.costPrice || 0), 0),
+      }
+    })
   }, [transfers])
 
+  const waitingForMe = useMemo(() => groups.filter((g) => g.canReceive), [groups])
+
+  const visibleGroups = useMemo(() => {
+    if (statusFilter === 'pending') return groups.filter((g) => g.pending)
+    if (statusFilter === 'received') return groups.filter((g) => !g.pending && g.missing === 0)
+    if (statusFilter === 'missing') return groups.filter((g) => g.missing > 0)
+    return groups
+  }, [groups, statusFilter])
+
+  function openReceive(g) {
+    setReceiveError('')
+    setReceiveForm({
+      lines: g.lines.map((t) => ({ id: t.id, sent: t.quantity, arrived: false, qty: '0' })),
+      note: '',
+    })
+    setReceiveGroup(g)
+  }
+
+  function setArrived(id, arrived) {
+    setReceiveForm((prev) => ({
+      ...prev,
+      lines: prev.lines.map((l) => (l.id === id ? { ...l, arrived, qty: arrived ? String(l.sent) : '0' } : l)),
+    }))
+  }
+
+  function setReceivedQty(id, qty) {
+    setReceiveForm((prev) => ({
+      ...prev,
+      lines: prev.lines.map((l) => (l.id === id ? { ...l, qty, arrived: (parseInt(qty, 10) || 0) > 0 } : l)),
+    }))
+  }
+
+  function setAllArrived(arrived) {
+    setReceiveForm((prev) => ({
+      ...prev,
+      lines: prev.lines.map((l) => ({ ...l, arrived, qty: arrived ? String(l.sent) : '0' })),
+    }))
+  }
+
+  const receiveSummary = useMemo(() => {
+    let received = 0, missing = 0, missingValue = 0
+    for (const l of receiveForm.lines) {
+      const got = Math.min(Math.max(parseInt(l.qty, 10) || 0, 0), l.sent)
+      received += got
+      missing += l.sent - got
+      missingValue += (l.sent - got) * (transfers.find((t) => t.id === l.id)?.costPrice || 0)
+    }
+    return { received, missing, missingValue }
+  }, [receiveForm.lines, transfers])
+
+  async function saveReceive() {
+    const bad = receiveForm.lines.find((l) => {
+      const n = Number(l.qty)
+      return !Number.isInteger(n) || n < 0 || n > l.sent
+    })
+    if (bad) {
+      setReceiveError(`Received quantities must be whole numbers between 0 and what was sent (line sent ${bad.sent}).`)
+      return
+    }
+    if (receiveSummary.missing > 0 &&
+        !confirm(`${receiveSummary.missing} unit(s) worth ${fmt(receiveSummary.missingValue)} will be recorded as missing and will not be added to your stock. Continue?`)) {
+      return
+    }
+    await runReceive(async () => {
+      await api.post('/transfers/receive', {
+        lines: receiveForm.lines.map((l) => ({ id: l.id, receivedQuantity: parseInt(l.qty, 10) })),
+        note: receiveForm.note,
+      })
+      setReceiveGroup(null)
+      load(true)
+    })
+  }
+
   const { selectedIds, bulkDeleting, setBulkDeleting, toggle, toggleAll, allSelected, clear } =
-    useTableSelection(groups, (g) => g.key)
-  const colCount = canDelete ? 13 : 12
+    useTableSelection(visibleGroups, (g) => g.key)
+  const colCount = canDelete ? 14 : 13
 
   async function deleteSelected() {
     if (!selectedIds.length) return
@@ -396,14 +501,39 @@ export default function Transfers() {
         </button>
       </div>
 
-      {myBranches.length > 1 && !selectedBranchId && (
-        <div className="date-filters" style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {waitingForMe.length > 0 && (
+        <div
+          role="status"
+          style={{
+            display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+            marginBottom: 16, padding: '12px 14px', borderRadius: 8,
+            border: '1px solid var(--warning, #d97706)', background: 'rgba(217, 119, 6, 0.08)',
+          }}
+        >
+          <ClipboardCheck size={18} strokeWidth={2} style={{ color: 'var(--warning, #d97706)', flexShrink: 0 }} />
+          <div style={{ flex: 1, minWidth: 200, fontSize: 13.5 }}>
+            <strong>{waitingForMe.length} transfer{waitingForMe.length > 1 ? 's' : ''} waiting for you.</strong>{' '}
+            Tick off what arrived. Nothing is added to your stock until you confirm.
+          </div>
+          {waitingForMe.length === 1 ? (
+            <button className="btn btn-sm btn-primary" onClick={() => openReceive(waitingForMe[0])}>Check items</button>
+          ) : (
+            <button className="btn btn-sm btn-outline" onClick={() => setStatusFilter('pending')}>Show them</button>
+          )}
+        </div>
+      )}
+
+      <div className="date-filters" style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {myBranches.length > 1 && !selectedBranchId && (
           <select value={filterBranch} onChange={e => setFilterBranch(e.target.value)} style={{ minWidth: 160 }} aria-label="Filter by branch">
             <option value="">All Branches</option>
             {myBranches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
-        </div>
-      )}
+        )}
+        <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} style={{ minWidth: 180 }} aria-label="Filter by status">
+          {STATUS_FILTERS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+        </select>
+      </div>
 
       {canDelete && (
         <TableBulkBar selectedCount={selectedIds.length} onDelete={deleteSelected} onClear={clear} deleting={bulkDeleting} />
@@ -414,21 +544,21 @@ export default function Transfers() {
           <thead>
             <tr>
               {canDelete && (
-                <TableSelectHeader checked={allSelected} disabled={tableLoading || !groups.length} onChange={toggleAll} />
+                <TableSelectHeader checked={allSelected} disabled={tableLoading || !visibleGroups.length} onChange={toggleAll} />
               )}
               <th style={{ width: 44, textAlign: 'center' }}>#</th>
               <th>Date</th><th>Product</th><th>Qty</th>
               <th>Cost Price</th><th>Unit Price</th><th>Total Value</th>
-              <th>From</th><th>To</th><th>By</th><th>Note</th>
+              <th>From</th><th>To</th><th>Status</th><th>By</th><th>Note</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {tableLoading && <LoadingRow cols={colCount} />}
-            {!tableLoading && groups.length === 0 && (
-              <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>{filterBranch || selectedBranchId ? 'No transfers for this branch' : 'No transfers yet'}</td></tr>
+            {!tableLoading && visibleGroups.length === 0 && (
+              <tr><td colSpan={colCount} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0' }}>{statusFilter ? 'No transfers with this status' : filterBranch || selectedBranchId ? 'No transfers for this branch' : 'No transfers yet'}</td></tr>
             )}
-            {!tableLoading && groups.map((g, idx) => {
+            {!tableLoading && visibleGroups.map((g, idx) => {
               const t = g.first
               const multi = g.lines.length > 1
               return (
@@ -455,11 +585,17 @@ export default function Transfers() {
                   <td style={{ fontWeight: 600, color: 'var(--primary)' }}>{fmt(g.value)}</td>
                   <td><span className="badge badge-warning">{locationLabel(t)}</span></td>
                   <td><span className="badge badge-success">{destLabel(t)}</span></td>
+                  <td><StatusBadge g={g} /></td>
                   <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{t.transferredBy?.fullName}</td>
                   <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{t.note || '—'}</td>
                   <td>
                     <div className="action-group">
-                      {multi && (
+                      {g.canReceive && (
+                        <button className="icon-btn primary" title="Check items that arrived" onClick={() => openReceive(g)}>
+                          <ClipboardCheck size={13} strokeWidth={2} />
+                        </button>
+                      )}
+                      {(multi || g.confirmed) && (
                         <button className="icon-btn" title="View products" onClick={() => setDetailGroup(g)}>
                           <Eye size={13} strokeWidth={2} />
                         </button>
@@ -485,7 +621,7 @@ export default function Transfers() {
 
       {detailGroup && (
         <Modal
-          title={`Transfer #${detailGroup.batchId} — ${detailGroup.lines.length} products`}
+          title={detailGroup.lines.length > 1 ? `Transfer #${detailGroup.batchId}, ${detailGroup.lines.length} products` : 'Transfer details'}
           size="lg"
           onClose={() => setDetailGroup(null)}
           footer={
@@ -504,13 +640,23 @@ export default function Transfers() {
             {detailGroup.first.transferredBy?.fullName ? ` · by ${detailGroup.first.transferredBy.fullName}` : ''}
             {detailGroup.first.note ? ` · ${detailGroup.first.note}` : ''}
           </p>
+          {detailGroup.confirmed && (
+            <p className="modal-subtitle" style={{ marginTop: -4 }}>
+              Confirmed by {detailGroup.first.receivedBy?.fullName || 'a former user'}
+              {detailGroup.first.receivedAt ? ` on ${fmtDateTime(detailGroup.first.receivedAt)}` : ''}
+              {detailGroup.first.receiveNote ? ` · ${detailGroup.first.receiveNote}` : ''}
+              {detailGroup.missing > 0 ? ` · ${detailGroup.missing} unit(s) missing, worth ${fmt(detailGroup.missingValue)}` : ''}
+            </p>
+          )}
           <div className="table-container">
             <table className="data-table">
               <thead>
                 <tr>
                   <th style={{ width: 44, textAlign: 'center' }}>#</th>
                   <th>Product</th>
-                  <th style={{ textAlign: 'right' }}>Qty</th>
+                  <th style={{ textAlign: 'right' }}>{detailGroup.confirmed ? 'Sent' : 'Qty'}</th>
+                  {detailGroup.confirmed && <th style={{ textAlign: 'right' }}>Received</th>}
+                  {detailGroup.confirmed && <th style={{ textAlign: 'right' }}>Missing</th>}
                   <th style={{ textAlign: 'right' }}>Cost Price</th>
                   <th style={{ textAlign: 'right' }}>Unit Price</th>
                   <th style={{ textAlign: 'right' }}>Total Value</th>
@@ -522,6 +668,12 @@ export default function Transfers() {
                     <TableNumberCell index={i} />
                     <td style={{ fontWeight: 600 }}>{l.product ? productDisplayName(l.product) : '—'}</td>
                     <td style={{ textAlign: 'right', fontWeight: 700 }}>{l.quantity}</td>
+                    {detailGroup.confirmed && <td style={{ textAlign: 'right' }}>{l.receivedQty}</td>}
+                    {detailGroup.confirmed && (
+                      <td style={{ textAlign: 'right', fontWeight: l.missingQty ? 700 : 400, color: l.missingQty ? 'var(--danger, #dc2626)' : 'var(--text-muted)' }}>
+                        {l.missingQty || '—'}
+                      </td>
+                    )}
                     <td style={{ textAlign: 'right' }}>{fmt(l.costPrice || 0)}</td>
                     <td style={{ textAlign: 'right' }}>{fmt(l.unitPrice || 0)}</td>
                     <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(l.totalValue || 0)}</td>
@@ -533,12 +685,112 @@ export default function Transfers() {
                   <td />
                   <td>Total</td>
                   <td style={{ textAlign: 'right' }}>{detailGroup.qty}</td>
+                  {detailGroup.confirmed && <td style={{ textAlign: 'right' }}>{detailGroup.qty - detailGroup.missing}</td>}
+                  {detailGroup.confirmed && <td style={{ textAlign: 'right' }}>{detailGroup.missing || '—'}</td>}
                   <td colSpan={2} />
                   <td style={{ textAlign: 'right' }}>{fmt(detailGroup.value)}</td>
                 </tr>
               </tfoot>
             </table>
           </div>
+        </Modal>
+      )}
+
+      {receiveGroup && (
+        <Modal
+          title="Check items that arrived"
+          size="lg"
+          onClose={() => !receiving && setReceiveGroup(null)}
+          footer={
+            <>
+              <button className="btn btn-outline" onClick={() => setReceiveGroup(null)} disabled={receiving}>Cancel</button>
+              <SaveBtn loading={receiving} onClick={saveReceive}>
+                {receiveSummary.missing > 0 ? `Confirm with ${receiveSummary.missing} missing` : 'Confirm all received'}
+              </SaveBtn>
+            </>
+          }
+        >
+          <p className="modal-subtitle">
+            {locationLabel(receiveGroup.first)} → {destLabel(receiveGroup.first)} · sent {fmtDateTime(receiveGroup.first.createdAt)}
+            {receiveGroup.first.transferredBy?.fullName ? ` by ${receiveGroup.first.transferredBy.fullName}` : ''}
+            {receiveGroup.first.note ? ` · ${receiveGroup.first.note}` : ''}
+          </p>
+          <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: '0 0 10px', lineHeight: 1.5 }}>
+            Count each product and tick it if it is here. If fewer arrived than were sent, enter the number you
+            counted. Only what you confirm is added to your stock; the rest is recorded as missing.
+          </p>
+
+          <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-sm btn-outline" onClick={() => setAllArrived(true)}>Tick all</button>
+            <button type="button" className="btn btn-sm btn-outline" onClick={() => setAllArrived(false)}>Untick all</button>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
+            {receiveForm.lines.map((l) => {
+              const t = transferById[l.id]
+              const name = t?.product ? productDisplayName(t.product) : `Transfer #${l.id}`
+              const got = parseInt(l.qty, 10) || 0
+              const short = Math.max(0, l.sent - got)
+              return (
+                <div
+                  key={l.id}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'auto 1fr 90px 100px',
+                    gap: 10,
+                    alignItems: 'center',
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: 'var(--bg-secondary, #f5f6fa)',
+                    border: `1px solid ${l.arrived && !short ? 'var(--success, #16a34a)' : 'transparent'}`,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={l.arrived}
+                    onChange={(e) => setArrived(l.id, e.target.checked)}
+                    aria-label={`${name} arrived`}
+                    style={{ width: 18, height: 18, cursor: 'pointer' }}
+                  />
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>{name}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>Sent: {l.sent}</div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max={l.sent}
+                    value={l.qty}
+                    onChange={(e) => setReceivedQty(l.id, e.target.value)}
+                    aria-label={`Received quantity for ${name}`}
+                  />
+                  <div style={{ fontSize: 12, fontWeight: short ? 600 : 400, color: short ? 'var(--danger, #dc2626)' : 'var(--success, #16a34a)' }}>
+                    {short ? `${short} missing` : 'All here'}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          <div style={{ marginTop: 12, padding: '10px 14px', background: 'var(--bg-secondary, #f5f6fa)', borderRadius: 8, fontSize: 13, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <span>Received: <strong>{receiveSummary.received}</strong> of {receiveGroup.qty}</span>
+            {receiveSummary.missing > 0 && (
+              <span style={{ color: 'var(--danger, #dc2626)' }}>
+                Missing: <strong>{receiveSummary.missing}</strong> worth <strong>{fmt(receiveSummary.missingValue)}</strong>
+              </span>
+            )}
+          </div>
+
+          <div className="form-group" style={{ marginTop: 14 }}>
+            <label>Note</label>
+            <input
+              value={receiveForm.note}
+              onChange={(e) => setReceiveForm((p) => ({ ...p, note: e.target.value }))}
+              placeholder="Optional, e.g. 2 cartons damaged in transit"
+            />
+          </div>
+
+          {receiveError && <div className="error-message">{receiveError}</div>}
         </Modal>
       )}
 
@@ -555,8 +807,12 @@ export default function Transfers() {
           }
         >
           <p className="modal-subtitle">
-            {locationLabel(editGroup.first)} → {destLabel(editGroup.first)}. Changing a quantity moves only the
-            difference: more takes extra stock from the source, less sends it back from the destination.
+            {locationLabel(editGroup.first)} → {destLabel(editGroup.first)}.{' '}
+            {editGroup.confirmed
+              ? 'The receiving branch has confirmed these counts, so quantities are locked. Delete the transfer and send it again to change them.'
+              : editGroup.pending
+                ? 'This transfer is still waiting for the receiver. Changing a quantity takes more from, or returns the difference to, the source.'
+                : 'Changing a quantity moves only the difference: more takes extra stock from the source, less sends it back from the destination.'}
           </p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
@@ -585,11 +841,12 @@ export default function Transfers() {
                     type="number"
                     min="1"
                     value={l.quantity}
+                    disabled={editGroup.confirmed}
                     onChange={(e) => updateEditLine(l.id, e.target.value)}
                     aria-label={`Quantity for ${t?.product ? productDisplayName(t.product) : l.id}`}
                   />
                   <div style={{ fontSize: 12, color: diff ? 'var(--text)' : 'var(--text-muted)', fontWeight: diff ? 600 : 400 }}>
-                    {diff > 0 ? `+${diff} from source` : diff < 0 ? `${-diff} back to source` : 'No change'}
+                    {editGroup.confirmed && t?.missingQty ? `${t.missingQty} missing` : diff > 0 ? `+${diff} from source` : diff < 0 ? `${-diff} back to source` : 'No change'}
                   </div>
                 </div>
               )

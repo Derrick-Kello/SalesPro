@@ -15,6 +15,12 @@ import TempPasswordNotice from '../TempPasswordNotice'
 
 const EMPTY = { fullName: '', username: '', role: 'CASHIER', branchId: '', branchIds: [] }
 
+/** Assigned branches with the primary one first. */
+function branchesPrimaryFirst(u) {
+  const ids = u.branchIds && u.branchIds.length > 0 ? u.branchIds : (u.branchId ? [u.branchId] : [])
+  return u.branchId ? [u.branchId, ...ids.filter((id) => id !== u.branchId)] : ids
+}
+
 const BUILT_IN_ROLES = [
   { key: 'CASHIER', label: 'Cashier' },
   { key: 'MANAGER', label: 'Manager' },
@@ -117,10 +123,12 @@ export default function Users() {
     setForm((prev) => {
       const current = prev.branchIds || []
       const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id]
+      // Keep the chosen primary while it is still assigned; otherwise fall back to the first one.
+      const keep = prev.branchId && next.includes(parseInt(prev.branchId, 10))
       return {
         ...prev,
         branchIds: next,
-        branchId: next[0] ? String(next[0]) : '',
+        branchId: keep ? prev.branchId : (next[0] ? String(next[0]) : ''),
       }
     })
   }
@@ -136,11 +144,13 @@ export default function Users() {
     }
 
     await runSave(async () => {
+      const primaryBranchId = form.branchId ? parseInt(form.branchId, 10) : (form.branchIds[0] || null)
       const payload = {
         fullName: form.fullName,
         role: form.role,
         branchIds: form.branchIds,
-        branchId: form.branchIds[0] || null,
+        branchId: primaryBranchId,
+        primaryBranchId,
       }
       if (editId) {
         await api.put(`/users/${editId}`, payload)
@@ -250,7 +260,7 @@ export default function Users() {
             )}
             {!tableLoading && users.map((u, idx) => {
               const canModify = !isBranchManager || u.role !== 'ADMIN'
-              const userBranchesList = u.branchIds && u.branchIds.length > 0 ? u.branchIds : (u.branchId ? [u.branchId] : [])
+              const userBranchesList = branchesPrimaryFirst(u)
 
               return (
                 <tr key={u.id}>
@@ -270,15 +280,19 @@ export default function Users() {
                   <td style={{ maxWidth: 220 }}>
                     {userBranchesList.length > 0 ? (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                        {userBranchesList.map((bId) => (
-                          <span
-                            key={bId}
-                            className="badge badge-info"
-                            style={{ fontSize: 11, padding: '2px 7px', fontWeight: 500, whiteSpace: 'nowrap' }}
-                          >
-                            {getBranchName(bId)}
-                          </span>
-                        ))}
+                        {userBranchesList.map((bId) => {
+                          const primary = bId === u.branchId
+                          return (
+                            <span
+                              key={bId}
+                              className={`badge ${primary ? 'badge-purple' : 'badge-info'}`}
+                              title={primary ? 'Primary branch: where this user physically works' : undefined}
+                              style={{ fontSize: 11, padding: '2px 7px', fontWeight: primary ? 700 : 500, whiteSpace: 'nowrap' }}
+                            >
+                              {getBranchName(bId)}{primary && userBranchesList.length > 1 ? ' · Primary' : ''}
+                            </span>
+                          )
+                        })}
                       </div>
                     ) : (
                       <span style={{ color: 'var(--text-light)', fontSize: 13 }}>—</span>
@@ -387,7 +401,8 @@ export default function Users() {
               Branch Assignment (Multiple Supported)
             </label>
             <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 8px', lineHeight: 1.4 }}>
-              Assign one or more branches where this user has access. The first assigned branch acts as their primary location.
+              Tick every branch this user can access, then mark the one they physically work at as primary.
+              Transfers into their primary branch can wait for them to confirm what arrived.
             </p>
 
             {assignableBranches.length === 0 ? (
@@ -408,6 +423,7 @@ export default function Users() {
               }}>
                 {assignableBranches.map((b) => {
                   const isChecked = (form.branchIds || []).includes(b.id)
+                  const isPrimary = isChecked && String(b.id) === String(form.branchId)
                   return (
                     <label
                       key={b.id}
@@ -429,9 +445,20 @@ export default function Users() {
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => toggleBranchSelection(b.id)}
-                        style={{ cursor: 'pointer' }}
+                        style={{ cursor: 'pointer', width: 'auto', flexShrink: 0 }}
                       />
-                      <span>{b.name}</span>
+                      <span style={{ flex: 1, textAlign: 'left' }}>{b.name}</span>
+                      {isChecked && (form.branchIds || []).length > 1 && (
+                        <button
+                          type="button"
+                          className={`filter-btn${isPrimary ? ' active' : ''}`}
+                          style={{ padding: '2px 8px', fontSize: 11 }}
+                          aria-pressed={isPrimary}
+                          onClick={(e) => { e.preventDefault(); setForm((f) => ({ ...f, branchId: String(b.id) })) }}
+                        >
+                          {isPrimary ? 'Primary' : 'Make primary'}
+                        </button>
+                      )}
                     </label>
                   )
                 })}

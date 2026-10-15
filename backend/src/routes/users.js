@@ -10,6 +10,25 @@ const { generateTempPassword, normalizeUsername } = require("../utils/credential
 
 const router = express.Router();
 
+/**
+ * The primary branch is where the user physically works. It must be one of
+ * their assigned branches. With none chosen it stays the current primary
+ * while that is still assigned, so a save that does not mention it (an older
+ * app, a rename) never moves it; otherwise it falls back to the first branch.
+ * Returns { id } or { error }.
+ */
+function pickPrimaryBranch(requested, assignedIds, currentId = null) {
+  if (requested == null || String(requested).trim() === "") {
+    if (currentId != null && assignedIds.includes(currentId)) return { id: currentId };
+    return { id: assignedIds[0] ?? null };
+  }
+  const id = parseInt(requested, 10);
+  if (Number.isNaN(id) || !assignedIds.includes(id)) {
+    return { error: "The primary branch must be one of the user's assigned branches" };
+  }
+  return { id };
+}
+
 // All user management routes require authentication
 router.use(authenticate);
 
@@ -44,10 +63,9 @@ router.get("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission
     });
 
     const enriched = users.map((u) => {
-      const bIds = (u.branches || []).map((b) => b.id);
-      if (u.branchId != null && !bIds.includes(u.branchId)) {
-        bIds.unshift(u.branchId);
-      }
+      // Primary branch first.
+      const bIds = (u.branches || []).map((b) => b.id).filter((id) => id !== u.branchId);
+      if (u.branchId != null) bIds.unshift(u.branchId);
       return { ...u, branchIds: bIds };
     });
 
@@ -60,7 +78,7 @@ router.get("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission
 
 // Create user - supports multi-branch assignment
 router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.create"), async (req, res) => {
-  const { fullName, role, branchId, branchIds } = req.body;
+  const { fullName, role, branchId, branchIds, primaryBranchId } = req.body;
   const username = normalizeUsername(req.body.username);
 
   if (!username || !fullName) {
@@ -103,7 +121,9 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
     // New users get a one-time code and must pick their own password on first login.
     const tempPassword = generateTempPassword();
     const hashed = await bcrypt.hash(tempPassword, 10);
-    const primaryBranchId = targetBranchIds[0] ?? (branchId ? parseInt(branchId, 10) : null);
+    const primary = pickPrimaryBranch(primaryBranchId, targetBranchIds);
+    if (primary.error) return res.status(400).json({ error: primary.error });
+    const primaryId = primary.id;
 
     const user = await prisma.user.create({
       data: {
@@ -112,7 +132,7 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
         mustChangePassword: true,
         fullName,
         role: role || "CASHIER",
-        branchId: primaryBranchId,
+        branchId: primaryId,
         branches: targetBranchIds.length > 0 ? { connect: targetBranchIds.map((id) => ({ id })) } : undefined,
       },
       select: {
@@ -134,8 +154,9 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
         fullName: user.fullName,
         role: user.role,
         branchIds: targetBranchIds,
+        primaryBranchId: primaryId,
       },
-      branchId: primaryBranchId,
+      branchId: primaryId,
     });
 
     res.status(201).json({ ...user, tempPassword });
@@ -150,7 +171,7 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
 
 // Update user
 router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.edit"), async (req, res) => {
-  const { fullName, role, password, isActive, branchId, branchIds, resetPassword } = req.body;
+  const { fullName, role, password, isActive, branchId, branchIds, primaryBranchId, resetPassword } = req.body;
   const id = parseInt(req.params.id, 10);
 
   try {
@@ -204,10 +225,19 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
       const cleanIds = Array.isArray(branchIds)
         ? branchIds.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n))
         : [];
-      data.branchId = cleanIds[0] ?? null;
+      const primary = pickPrimaryBranch(primaryBranchId, cleanIds, existing.branchId);
+      if (primary.error) return res.status(400).json({ error: primary.error });
+      data.branchId = primary.id;
       data.branches = {
         set: cleanIds.map((id) => ({ id })),
       };
+    } else if (primaryBranchId !== undefined) {
+      // Change only which assigned branch is primary.
+      const assigned = (existing.branches || []).map((b) => b.id);
+      if (existing.branchId != null && !assigned.includes(existing.branchId)) assigned.push(existing.branchId);
+      const primary = pickPrimaryBranch(primaryBranchId, assigned);
+      if (primary.error) return res.status(400).json({ error: primary.error });
+      data.branchId = primary.id;
     } else if (branchId !== undefined) {
       const b = branchId ? parseInt(branchId, 10) : null;
       data.branchId = b;
