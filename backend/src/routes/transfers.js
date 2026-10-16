@@ -598,7 +598,8 @@ router.get("/", checkPermission("transfers.view"), async (req, res) => {
  * Confirm what arrived on pending transfers. Body:
  * { lines: [{ id, receivedQuantity }], note? }. Each line adds the received
  * units to the destination; the rest stays on the transfer as missing. Only
- * the receiving branch's primary users (or an admin) can confirm.
+ * the receiving branch's primary users, a super primary assigned to it, or an
+ * admin can confirm.
  */
 router.post("/receive", checkPermission("transfers.receive"), async (req, res) => {
   const lines = Array.isArray(req.body?.lines) ? req.body.lines : [];
@@ -633,7 +634,7 @@ router.post("/receive", checkPermission("transfers.receive"), async (req, res) =
           if (!receipt.canReceive(scope, transfer)) {
             throw new ClientTransferError({
               http: 403,
-              message: `${name} is going to a branch you are not the primary receiver for`,
+              message: `${name} is going to a branch you do not confirm transfers for`,
             });
           }
 

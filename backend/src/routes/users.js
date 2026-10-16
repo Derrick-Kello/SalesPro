@@ -29,6 +29,21 @@ function pickPrimaryBranch(requested, assignedIds, currentId = null) {
   return { id };
 }
 
+/**
+ * Super primary is for senior staff who confirm transfers across several
+ * branches, so only an admin can grant or remove it. Returns { value } when
+ * the request sets it, {} when it leaves it alone, or { error }.
+ */
+function pickSuperPrimary(req, current = false) {
+  const raw = req.body.isSuperPrimary;
+  if (raw === undefined) return {};
+  const value = raw === true || raw === "true";
+  if (value !== current && req.user.role !== "ADMIN") {
+    return { error: "Only an administrator can make someone a super primary" };
+  }
+  return { value };
+}
+
 // All user management routes require authentication
 router.use(authenticate);
 
@@ -57,6 +72,7 @@ router.get("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission
         isActive: true,
         createdAt: true,
         branchId: true,
+        isSuperPrimary: true,
         branches: { select: { id: true, name: true } },
       },
       orderBy: { createdAt: "desc" },
@@ -124,6 +140,8 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
     const primary = pickPrimaryBranch(primaryBranchId, targetBranchIds);
     if (primary.error) return res.status(400).json({ error: primary.error });
     const primaryId = primary.id;
+    const superPrimary = pickSuperPrimary(req);
+    if (superPrimary.error) return res.status(403).json({ error: superPrimary.error });
 
     const user = await prisma.user.create({
       data: {
@@ -133,6 +151,7 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
         fullName,
         role: role || "CASHIER",
         branchId: primaryId,
+        isSuperPrimary: superPrimary.value ?? false,
         branches: targetBranchIds.length > 0 ? { connect: targetBranchIds.map((id) => ({ id })) } : undefined,
       },
       select: {
@@ -141,6 +160,7 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
         fullName: true,
         role: true,
         branchId: true,
+        isSuperPrimary: true,
         branches: { select: { id: true, name: true } },
       },
     });
@@ -155,6 +175,7 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
         role: user.role,
         branchIds: targetBranchIds,
         primaryBranchId: primaryId,
+        isSuperPrimary: user.isSuperPrimary,
       },
       branchId: primaryId,
     });
@@ -210,6 +231,9 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
     if (fullName) data.fullName = fullName;
     if (role) data.role = role;
     if (isActive !== undefined) data.isActive = isActive;
+    const superPrimary = pickSuperPrimary(req, existing.isSuperPrimary);
+    if (superPrimary.error) return res.status(403).json({ error: superPrimary.error });
+    if (superPrimary.value !== undefined) data.isSuperPrimary = superPrimary.value;
     // Any password an admin sets is temporary: the user picks their own on next login.
     let tempPassword;
     if (resetPassword) {
@@ -258,6 +282,7 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
         role: true,
         isActive: true,
         branchId: true,
+        isSuperPrimary: true,
         branches: { select: { id: true, name: true } },
       },
     });
@@ -272,6 +297,7 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
         role: user.role,
         isActive: user.isActive,
         branchId: user.branchId,
+        isSuperPrimary: user.isSuperPrimary,
         passwordReset: !!data.password,
       },
       branchId: user.branchId,

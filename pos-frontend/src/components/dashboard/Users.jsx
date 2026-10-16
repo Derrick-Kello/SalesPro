@@ -13,7 +13,7 @@ import { bulkDeleteLoop } from '../../utils/bulkDelete'
 import { useAlert } from '../../context/AlertContext'
 import TempPasswordNotice from '../TempPasswordNotice'
 
-const EMPTY = { fullName: '', username: '', role: 'CASHIER', branchId: '', branchIds: [] }
+const EMPTY = { fullName: '', username: '', role: 'CASHIER', branchId: '', branchIds: [], isSuperPrimary: false }
 
 /** Assigned branches with the primary one first. */
 function branchesPrimaryFirst(u) {
@@ -38,6 +38,7 @@ const ROLE_COLORS = {
 export default function Users() {
   const { user: currentUser } = useAuth()
   const isBranchManager = currentUser?.role === 'BRANCH_MANAGER'
+  const isAdmin = currentUser?.role === 'ADMIN'
   const { showError } = useAlert()
   const [users, setUsers]               = useState([])
   const [branches, setBranches]         = useState([])
@@ -112,6 +113,7 @@ export default function Users() {
       role: u.role,
       branchId: u.branchId ? String(u.branchId) : '',
       branchIds: uBranchIds,
+      isSuperPrimary: !!u.isSuperPrimary,
     })
     setEditId(u.id)
     setSaveError('')
@@ -152,6 +154,8 @@ export default function Users() {
         branchId: primaryBranchId,
         primaryBranchId,
       }
+      // Only an admin can grant or remove super primary.
+      if (isAdmin) payload.isSuperPrimary = form.isSuperPrimary
       if (editId) {
         await api.put(`/users/${editId}`, payload)
       } else {
@@ -276,6 +280,15 @@ export default function Users() {
                     <span className={`badge ${ROLE_COLORS[u.role] || 'badge-warning'}`}>
                       {roleName(u.role)}
                     </span>
+                    {u.isSuperPrimary && (
+                      <span
+                        className="badge badge-success"
+                        title="Confirms transfers into every assigned branch and its warehouses"
+                        style={{ marginLeft: 4, whiteSpace: 'nowrap' }}
+                      >
+                        Super primary
+                      </span>
+                    )}
                   </td>
                   <td style={{ maxWidth: 220 }}>
                     {userBranchesList.length > 0 ? (
@@ -465,6 +478,26 @@ export default function Users() {
               </div>
             )}
           </div>
+
+          {isAdmin && (
+            <div className="form-group" style={{ marginTop: 8 }}>
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={!!form.isSuperPrimary}
+                  onChange={(e) => setForm((f) => ({ ...f, isSuperPrimary: e.target.checked }))}
+                  style={{ cursor: 'pointer', width: 'auto', flexShrink: 0, marginTop: 3 }}
+                />
+                <span>
+                  <span style={{ fontWeight: 600 }}>Super primary</span>
+                  <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                    Confirms transfers into every branch ticked above and the warehouses linked to them,
+                    not only the primary branch. Their role still needs "Confirm Received Transfers".
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
 
           {saveError && <div className="error-message" style={{ marginTop: 12 }}>{saveError}</div>}
         </Modal>

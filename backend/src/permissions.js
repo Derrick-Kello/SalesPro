@@ -36,7 +36,7 @@ const PERMISSION_GROUPS = [
       { key: "transfers.delete", label: "Delete Transfers" },
       {
         key: "transfers.receive",
-        label: "Confirm Received Transfers (transfers to this user's primary branch wait for them to tick off)",
+        label: "Confirm Received Transfers (transfers to this user's primary branch, or every assigned branch for a super primary, wait for them to tick off)",
         // Custom roles saved before this key existed get it switched on.
         defaultOn: true,
       },

@@ -216,6 +216,8 @@ model User {
   role      String   @default("CASHIER")
   isActive  Boolean  @default(true)
   mustChangePassword Boolean @default(false)
+  // Confirms transfers into every assigned branch, not only the primary one.
+  isSuperPrimary Boolean @default(false)
   branchId  Int?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

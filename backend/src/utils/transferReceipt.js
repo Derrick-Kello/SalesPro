@@ -7,6 +7,10 @@
 // transfer as missing. Branches with no receiver settle at once, as before.
 // A warehouse counts as the branch it is linked to; shared warehouses have no
 // receiver.
+//
+// A super primary is a receiver for every branch they are assigned to, not
+// only their primary one, so one senior person can confirm for a cluster of
+// branches and the warehouses linked to them.
 
 const PENDING = "PENDING";
 const RECEIVED = "RECEIVED";
@@ -50,7 +54,11 @@ async function receiversForBranch(db, branchId) {
   if (branchId == null) return [];
   const { effectivePermsForUser } = require("../routes/settings");
   const users = await db.user.findMany({
-    where: { isActive: true, branchId, role: { notIn: ["ADMIN", "CASHIER"] } },
+    where: {
+      isActive: true,
+      role: { notIn: ["ADMIN", "CASHIER"] },
+      OR: [{ branchId }, { isSuperPrimary: true, branches: { some: { id: branchId } } }],
+    },
     select: { id: true, role: true },
   });
   const out = [];
@@ -62,24 +70,41 @@ async function receiversForBranch(db, branchId) {
 }
 
 /**
+ * Branches a user confirms for: their primary branch, plus every assigned
+ * branch when they are a super primary.
+ */
+function confirmBranchIds(row) {
+  if (!row) return [];
+  const ids = row.branchId != null ? [row.branchId] : [];
+  if (row.isSuperPrimary) {
+    for (const b of row.branches || []) if (!ids.includes(b.id)) ids.push(b.id);
+  }
+  return ids;
+}
+
+/**
  * Who may confirm transfers for the requesting user: everything for an admin,
- * otherwise the user's primary branch when they hold "transfers.receive".
- * Reads the primary branch from the database, not the login token, so a
- * change takes effect without signing out. Returns { all, branchId }.
+ * otherwise confirmBranchIds when they hold "transfers.receive". Reads the
+ * branches from the database, not the login token, so a change takes effect
+ * without signing out. Returns { all, branchIds }.
  */
 async function receiveScopeFor(db, user) {
-  if (user.role === "ADMIN") return { all: true, branchId: null };
+  if (user.role === "ADMIN") return { all: true, branchIds: [] };
   const { effectivePermsForUser } = require("../routes/settings");
   const perms = await effectivePermsForUser(user.id, user.role);
-  if (!canConfirm(perms)) return { all: false, branchId: null };
-  const row = await db.user.findUnique({ where: { id: user.id }, select: { branchId: true } });
-  return { all: false, branchId: row?.branchId ?? null };
+  if (!canConfirm(perms)) return { all: false, branchIds: [] };
+  const row = await db.user.findUnique({
+    where: { id: user.id },
+    select: { branchId: true, isSuperPrimary: true, branches: { select: { id: true } } },
+  });
+  return { all: false, branchIds: confirmBranchIds(row) };
 }
 
 function canReceive(scope, transfer) {
   if (transfer.status !== PENDING) return false;
   if (scope.all) return true;
-  return scope.branchId != null && destinationBranchId(transfer) === scope.branchId;
+  const dest = destinationBranchId(transfer);
+  return dest != null && scope.branchIds.includes(dest);
 }
 
 module.exports = {
@@ -90,6 +115,7 @@ module.exports = {
   missingQty,
   parseReceivedQuantity,
   receiversForBranch,
+  confirmBranchIds,
   receiveScopeFor,
   canReceive,
 };
