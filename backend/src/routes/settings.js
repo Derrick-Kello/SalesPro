@@ -8,6 +8,7 @@ const router = express.Router();
 router.use(authenticate);
 
 const BUILT_IN_ROLES = ["ADMIN", "BRANCH_MANAGER", "MANAGER", "CASHIER"];
+const DEFAULT_ON_KEYS = PERMISSION_GROUPS.flatMap((g) => g.permissions).filter((p) => p.defaultOn).map((p) => p.key);
 
 // ── Caching ──────────────────────────────────────────────────────────────────
 let permCache = null;
@@ -48,14 +49,19 @@ async function loadRolePerms() {
     try {
       const def = JSON.parse(row.value);
       const roleKey = row.key.replace("customrole.", "");
-      result.customRoles[roleKey] = def;
       // Also put custom role permissions into the roles map for unified lookups
       if (def.permissions) {
+        // A key the role was saved without takes its default, so the editor
+        // shows what actually applies and saving keeps it.
+        for (const k of DEFAULT_ON_KEYS) {
+          if (!(k in def.permissions)) def.permissions[k] = true;
+        }
         result.roles[roleKey] = {};
         for (const k of ALL_KEYS) {
           result.roles[roleKey][k] = !!def.permissions[k];
         }
       }
+      result.customRoles[roleKey] = def;
     } catch {}
   }
 

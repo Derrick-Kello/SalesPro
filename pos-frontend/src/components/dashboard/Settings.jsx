@@ -287,7 +287,7 @@ export default function Settings() {
     setCrEditKey(null)
     setCrName('')
     const empty = {}
-    groups.forEach(g => g.permissions.forEach(p => { empty[p.key] = false }))
+    groups.forEach(g => g.permissions.forEach(p => { empty[p.key] = !!p.defaultOn }))
     setCrPerms(empty)
     setCrError('')
     setCrModal(true)

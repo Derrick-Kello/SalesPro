@@ -37,11 +37,14 @@ function parseReceivedQuantity(raw, sent) {
   return { value: n };
 }
 
+const canConfirm = (perms) => Boolean(perms["transfers.receive"] && perms["transfers.view"]);
+
 /**
  * Active users who confirm transfers into `branchId`. Admins are left out:
  * they have every permission by default, so counting them would hold every
  * transfer to an admin's branch. Cashiers are left out because the till
- * screen cannot confirm anything.
+ * screen cannot confirm anything. Anyone who cannot open Transfers is left
+ * out too, or a transfer would wait on someone who can never see it.
  */
 async function receiversForBranch(db, branchId) {
   if (branchId == null) return [];
@@ -53,7 +56,7 @@ async function receiversForBranch(db, branchId) {
   const out = [];
   for (const u of users) {
     const perms = await effectivePermsForUser(u.id, u.role);
-    if (perms["transfers.receive"]) out.push(u.id);
+    if (canConfirm(perms)) out.push(u.id);
   }
   return out;
 }
@@ -68,7 +71,7 @@ async function receiveScopeFor(db, user) {
   if (user.role === "ADMIN") return { all: true, branchId: null };
   const { effectivePermsForUser } = require("../routes/settings");
   const perms = await effectivePermsForUser(user.id, user.role);
-  if (!perms["transfers.receive"]) return { all: false, branchId: null };
+  if (!canConfirm(perms)) return { all: false, branchId: null };
   const row = await db.user.findUnique({ where: { id: user.id }, select: { branchId: true } });
   return { all: false, branchId: row?.branchId ?? null };
 }
