@@ -37,6 +37,18 @@ function resolveSaleLinePricing(item, product) {
   return { unitPrice: requested, catalogUnitPrice: catalog };
 }
 
+/**
+ * Error message when `customerId` cannot go on a sale at `branchId`, else null.
+ * A customer belongs to the branch they were registered at and can only be
+ * attached to that branch's sales.
+ */
+async function customerBranchError(customerId, branchId) {
+  const c = await prisma.customer.findUnique({ where: { id: customerId }, select: { branchId: true } });
+  if (!c) return "Customer not found";
+  if (c.branchId !== branchId) return "That customer belongs to another branch";
+  return null;
+}
+
 /** Augment API JSON with paid/balance (amountPaid = cumulative toward invoice). */
 /**
  * Adds paid-to-date and balance. Product cost and overhead are admin-only,
@@ -304,6 +316,16 @@ router.post("/", async (req, res) => {
   }
   if (!branchId) {
     return res.status(400).json({ error: "Branch is required. Please choose an active branch before checkout." });
+  }
+  if (customerId) {
+    const parsed = parseInt(customerId, 10);
+    try {
+      const customerError = Number.isNaN(parsed) ? "Customer not found" : await customerBranchError(parsed, branchId);
+      if (customerError) return res.status(400).json({ error: customerError });
+    } catch (err) {
+      console.error("[POST /sales] customer lookup", err.message);
+      return res.status(500).json({ error: "Sale processing failed" });
+    }
   }
 
   const partial = Boolean(partialPayment);
@@ -658,9 +680,10 @@ router.put("/:id/edit", checkPermission("sales.edit"), async (req, res) => {
     const newCustomerId = customerId !== undefined
       ? (customerId === null || customerId === "" ? null : parseInt(customerId, 10))
       : sale.customerId;
-    if (newCustomerId != null) {
-      const c = await prisma.customer.findUnique({ where: { id: newCustomerId }, select: { id: true } });
-      if (!c) return res.status(400).json({ error: "Customer not found" });
+    // A customer already on the sale stays even if they belong elsewhere.
+    if (newCustomerId != null && newCustomerId !== sale.customerId) {
+      const customerError = await customerBranchError(newCustomerId, sale.branchId);
+      if (customerError) return res.status(400).json({ error: customerError });
     }
 
     // Stock moves by the difference per product/tag: more sold takes from the

@@ -85,7 +85,10 @@ export default function Register() {
   const branchId = canSwitchBranch
     ? (selectedBranchId ?? (user?.role !== 'ADMIN' && (user?.branchIds?.length || 0) <= 1 ? (user?.branchId ?? null) : null))
     : (user?.branchId ?? null)
-  const { branches: customerBranches, defaultId: defaultCustomerBranchId } = useCustomerBranches(branchId)
+  const { branches: reachableBranches } = useCustomerBranches(branchId)
+  // Customers registered at the till belong to the till's branch.
+  const customerBranches = reachableBranches.filter((b) => String(b.id) === String(branchId))
+  const defaultCustomerBranchId = customerBranches.length ? String(branchId) : ''
   const [allProducts, setAllProducts] = useState([])
   const [products, setProducts]       = useState([])
   const [customers, setCustomers]     = useState([])
@@ -182,12 +185,14 @@ export default function Register() {
     return p.inventory ? p.inventory.quantity : 0
   }
 
+  // Only the selected branch's customers can be put on its sales.
   const loadCustomers = useCallback(async () => {
+    if (!branchId) { setCustomers([]); return }
     try {
-      const { data } = await cachedGet('customers', '/customers')
+      const { data } = await cachedGet(`customers:${branchId}`, `/customers?branchId=${branchId}`)
       setCustomers(Array.isArray(data) ? data : [])
     } catch (err) { console.error(err.message) }
-  }, [])
+  }, [branchId])
 
   const clearCart = useCallback(() => {
     setCart([])
@@ -216,6 +221,11 @@ export default function Register() {
   const showPaystack = paystackEnabled && PAYSTACK_CURRENCIES.has(currency.code)
   const payMethodChoices = PAY_METHODS.filter((m) => m.key !== 'PAYSTACK' || showPaystack)
   const selectedCustomer = customers.find((c) => String(c.id) === String(customerId))
+
+  // Switching branch drops a customer who is not on the new branch's list.
+  useEffect(() => {
+    if (customerId && !customers.some((c) => String(c.id) === String(customerId))) setCustomerId('')
+  }, [customers, customerId])
 
   useEffect(() => {
     if (payMethod === 'PAYSTACK' && !showPaystack) setPayMethod('CASH')

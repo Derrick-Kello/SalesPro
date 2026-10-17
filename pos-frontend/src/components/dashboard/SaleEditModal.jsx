@@ -52,8 +52,10 @@ export default function SaleEditModal({ sale, onClose, onSaved }) {
 
   useEffect(() => {
     api.get('/products').then((p) => setProducts(Array.isArray(p) ? p : [])).catch(() => setProducts([]))
-    api.get('/customers').then((c) => setCustomers(Array.isArray(c) ? c : [])).catch(() => setCustomers([]))
-  }, [])
+    // Only customers of the sale's branch can be put on it.
+    const customerParams = sale.branchId ? `?branchId=${sale.branchId}` : ''
+    api.get(`/customers${customerParams}`).then((c) => setCustomers(Array.isArray(c) ? c : [])).catch(() => setCustomers([]))
+  }, [sale.branchId])
 
   const productMap = useMemo(() => Object.fromEntries(products.map((p) => [p.id, p])), [products])
 

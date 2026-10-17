@@ -1,6 +1,12 @@
 {
   "version": 1,
   "skills": {
+    "eas-simulator": {
+      "source": "expo/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/expo/skills/eas-simulator/SKILL.md",
+      "computedHash": "9b3012124984966c72c661a34e64799862219fd7a9029171c616077fc380db13"
+    },
     "pdf-reader": {
       "source": "rightnow-ai/openfang",
       "sourceType": "github",
