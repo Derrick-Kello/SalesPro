@@ -124,6 +124,7 @@ router.get("/", async (req, res) => {
       include: {
         category: true,
         branch: { select: { name: true } },
+        createdBy: { select: { fullName: true, username: true } },
         salaryPayout: { select: { id: true } },
       },
       orderBy: { date: "desc" },

@@ -8,12 +8,14 @@ import Modal from '../Modal'
 import { LoadingRow, SaveBtn } from '../LoadingRow'
 import { useAsync } from '../../hooks/useAsync'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
-import { Plus, Pencil, Trash2, Filter } from 'lucide-react'
+import { Plus, Pencil, Trash2, Filter, FileDown, FileText } from 'lucide-react'
 import { useTableSelection } from '../../hooks/useTableSelection'
 import { TableBulkBar, TableNumberCell, TableSelectCell, TableSelectHeader } from '../table/TableColumns'
 import { fmtDate } from '../../utils/dateFormat'
 import { bulkDeleteLoop } from '../../utils/bulkDelete'
 import { useAlert } from '../../context/AlertContext'
+import { makeMoney, downloadReportCsv, downloadReportPdf } from '../../utils/reportExport'
+import { expenseListSection } from '../../utils/reportModels'
 
 const EMPTY = { title: '', amount: '', categoryId: '', note: '', date: '', branchId: '' }
 
@@ -21,7 +23,7 @@ export default function AllExpenses() {
   const { showError } = useAlert()
   const { user } = useAuth()
   const { selectedBranchId } = useBranch()
-  const { fmt } = useCurrency()
+  const { fmt, currency } = useCurrency()
   const [expenses, setExpenses]         = useState([])
   const [categories, setCategories]     = useState([])
   const [branches, setBranches]         = useState([])
@@ -32,6 +34,8 @@ export default function AllExpenses() {
   const [filterCat, setFilterCat]       = useState('')
   const [filterBranch, setFilterBranch] = useState('')
   const [overhead, setOverhead]         = useState(null)
+  // The filters behind the rows on screen, so an export describes what it holds
+  const [loadedFilters, setLoadedFilters] = useState({})
   const [tableLoading, setTableLoading] = useState(true)
   const [filtering, setFiltering]       = useState(false)
   const [saving, saveError, runSave, setSaveError] = useAsync()
@@ -57,6 +61,7 @@ export default function AllExpenses() {
         api.get(`/expenses/branch-overhead${overheadParams.toString() ? '?' + overheadParams : ''}`).catch(() => null),
       ])
       setExpenses(exp); setCategories(cats); setOverhead(oh)
+      setLoadedFilters({ date: filterDate, categoryId: filterCat, branchId })
     } catch {} finally { if (!silent) { setTableLoading(false); setFiltering(false) } }
   }
 
@@ -105,6 +110,38 @@ export default function AllExpenses() {
     useTableSelection(expenses.filter((e) => !e.salaryPayout))
   const colCount = showBranchCol ? 9 : 8
 
+  function exportList(format) {
+    const money = makeMoney(currency?.code)
+    const f = loadedFilters
+    const branchName = f.branchId
+      ? (branches.find(b => String(b.id) === String(f.branchId))?.name ?? `Branch #${f.branchId}`)
+      : 'All branches'
+    const model = {
+      title: 'Expenses',
+      filename: 'expenses',
+      meta: [
+        `Date: ${f.date ? fmtDate(f.date) : 'All dates'}`,
+        `Category: ${f.categoryId ? (categories.find(c => String(c.id) === String(f.categoryId))?.name ?? `Category #${f.categoryId}`) : 'All categories'}`,
+        `Branch: ${branchName}`,
+        `Amounts in ${currency?.code || ''}`.trim(),
+        `Exported by: ${user?.fullName || user?.username || '—'}`,
+      ],
+      sections: [
+        {
+          kind: 'stats',
+          title: 'Summary',
+          items: [
+            { label: 'Expenses', value: expenses.length },
+            { label: 'Total', value: money(total) },
+          ],
+        },
+        expenseListSection(expenses, money),
+      ],
+    }
+    if (format === 'csv') downloadReportCsv(model)
+    else downloadReportPdf(model)
+  }
+
   async function deleteSelected() {
     if (!selectedIds.length) return
     if (!confirm(`Delete ${selectedIds.length} expense(s)?`)) return
@@ -147,6 +184,26 @@ export default function AllExpenses() {
           Filter
         </button>
         {expenses.length > 0 && <span style={{ marginLeft: 'auto', fontWeight: 700, alignSelf: 'center' }}>Total: {fmt(total)}</span>}
+        <button
+          type="button"
+          className="btn btn-outline"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          disabled={tableLoading || !expenses.length}
+          title={expenses.length ? 'Download the expenses shown as CSV' : 'Nothing to export'}
+          onClick={() => exportList('csv')}
+        >
+          <FileDown size={15} strokeWidth={2} /> CSV
+        </button>
+        <button
+          type="button"
+          className="btn btn-outline"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          disabled={tableLoading || !expenses.length}
+          title={expenses.length ? 'Download the expenses shown as PDF' : 'Nothing to export'}
+          onClick={() => exportList('pdf')}
+        >
+          <FileText size={15} strokeWidth={2} /> PDF
+        </button>
       </div>
 
       {overheadRows.length > 0 && (

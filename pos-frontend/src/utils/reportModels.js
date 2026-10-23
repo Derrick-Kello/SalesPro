@@ -91,6 +91,11 @@ export const REPORT_EXPORT_LAYOUTS = {
     { id: 'lines', label: 'Tables only', hint: 'Shipments, shipping expenses and the per-branch breakdown.' },
     { id: 'both', label: 'Both', hint: 'Account totals first, then the tables.' },
   ],
+  'expenses-report': [
+    { id: 'summary', label: 'Summary only', hint: 'Totals with the category, branch and month breakdowns.' },
+    { id: 'lines', label: 'Expense list only', hint: 'One row per expense with date, category, branch and amount.' },
+    { id: 'both', label: 'Both', hint: 'Summary and breakdowns first, then the expense list.' },
+  ],
   'user-report': [
     { id: 'summary', label: 'Summary only', hint: 'Team totals without the per-user table.' },
     { id: 'lines', label: 'User table only', hint: 'One row per user with sales count and revenue.' },
@@ -388,6 +393,57 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         })
       }
     }
+    return model
+  }
+
+  if (type === 'expenses-report') {
+    const t = data.summary || {}
+    const share = (n) => `${num(n).toFixed(1)}%`
+    if (wantHead) {
+      model.sections.push({
+        kind: 'stats',
+        title: 'Summary',
+        items: [
+          { label: 'Total expenses', value: money(t.total) },
+          { label: 'Expenses recorded', value: num(t.count) },
+          { label: 'Average expense', value: money(t.average) },
+          { label: 'Salary payouts', value: money(t.salaryTotal) },
+          { label: 'Top category', value: t.topCategory ? `${t.topCategory.name} (${moneyText(money(t.topCategory.total))})` : '-' },
+        ],
+      })
+      const byCategory = data.byCategory || []
+      model.sections.push({
+        kind: 'table',
+        title: 'By category',
+        columns: ['Category', 'Expenses', 'Amount', 'Share'],
+        align: ['left', 'right', 'right', 'right'],
+        rows: byCategory.map((c) => [oneLine(c.categoryName), num(c.count), money(c.total), share(c.share)]),
+        footer: byCategory.length ? ['Total', num(t.count), money(t.total), '100%'] : null,
+      })
+      const byBranch = data.byBranch || []
+      if (byBranch.length > 1) {
+        model.sections.push({
+          kind: 'table',
+          title: 'By branch',
+          columns: ['Branch', 'Expenses', 'Amount', 'Share'],
+          align: ['left', 'right', 'right', 'right'],
+          rows: byBranch.map((b) => [oneLine(b.branchName), num(b.count), money(b.total), share(b.share)]),
+          footer: ['Total', num(t.count), money(t.total), '100%'],
+        })
+      }
+      const byMonth = data.byMonth || []
+      if (byMonth.length > 1) {
+        model.sections.push({
+          kind: 'table',
+          title: 'By month',
+          columns: ['Month', 'Expenses', 'Amount', 'Share'],
+          align: ['left', 'right', 'right', 'right'],
+          rows: byMonth.map((m) => [monthLabel(m.month), num(m.count), money(m.total), share(m.share)]),
+          footer: ['Total', num(t.count), money(t.total), '100%'],
+        })
+      }
+    }
+    if (wantLines) model.sections.push(expenseListSection(data.expenses || [], money))
     return model
   }
 
@@ -755,6 +811,33 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
 }
 
 /** One row per product on hand, shared by the branches and warehouse reports. */
+/** "2026-10" -> "Oct 2026". */
+export function monthLabel(ym) {
+  const [y, m] = String(ym || '').split('-').map(Number)
+  if (!y || !m) return String(ym || '')
+  return new Date(y, m - 1, 1).toLocaleString('en-GB', { month: 'short', year: 'numeric' })
+}
+
+/** One row per expense. Shared by the Expenses report and the All Expenses export. */
+export function expenseListSection(expenses, money, title = 'Expenses') {
+  return {
+    kind: 'table',
+    title,
+    columns: ['Date', 'Title', 'Category', 'Branch', 'Recorded by', 'Note', 'Amount'],
+    align: ['left', 'left', 'left', 'left', 'left', 'left', 'right'],
+    rows: expenses.map((e) => [
+      { text: fmtDate(e.date), value: String(e.date || '').slice(0, 10) },
+      oneLine(e.title) + (e.salaryPayout ? ' (salary payout)' : ''),
+      oneLine(e.category?.name || ''),
+      oneLine(e.branch?.name || ''),
+      oneLine(e.createdBy?.fullName || e.createdBy?.username || ''),
+      oneLine(e.note || ''),
+      money(e.amount),
+    ]),
+    footer: expenses.length ? ['Total', '', '', '', '', '', money(sum(expenses, (e) => e.amount))] : null,
+  }
+}
+
 function productDetailSection(lines, money, title) {
   return {
     kind: 'table',

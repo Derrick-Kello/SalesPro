@@ -617,6 +617,88 @@ router.get("/shipping", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
   }
 });
 
+// ── Expenses report (date range + branch + optional category) ────────────────
+// Covers the Expense table only. Shipping expenses belong to the shipping
+// account and stay on the Shipping report.
+router.get("/expenses", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), checkPermission("expenses.view"), async (req, res) => {
+  try {
+    const { startDate, endDate, categoryId } = req.query;
+    const where = {
+      ...resolveBranchWhere(req, "branchId"),
+      ...prismaExpenseDateClause(startDate, endDate),
+    };
+    const catId = categoryId ? parseInt(categoryId, 10) : NaN;
+    if (!Number.isNaN(catId)) where.categoryId = catId;
+
+    const expenses = await prisma.expense.findMany({
+      where,
+      include: {
+        category: { select: { id: true, name: true } },
+        branch: { select: { name: true } },
+        createdBy: { select: { fullName: true, username: true } },
+        salaryPayout: { select: { id: true } },
+      },
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+    });
+
+    const total = roundMoney(expenses.reduce((s, e) => s + e.amount, 0));
+
+    const group = (keyOf, init) => {
+      const map = new Map();
+      for (const e of expenses) {
+        const key = keyOf(e);
+        if (!map.has(key)) map.set(key, { ...init(e), count: 0, total: 0 });
+        const g = map.get(key);
+        g.count += 1;
+        g.total += e.amount;
+      }
+      return [...map.values()].map((g) => ({
+        ...g,
+        total: roundMoney(g.total),
+        share: total ? roundMoney((g.total / total) * 100) : 0,
+      }));
+    };
+
+    const byCategory = group(
+      (e) => e.categoryId,
+      (e) => ({ categoryId: e.categoryId, categoryName: e.category?.name || "Uncategorised" }),
+    ).sort((a, b) => b.total - a.total);
+
+    const byBranch = group(
+      (e) => e.branchId ?? "none",
+      (e) => ({ branchId: e.branchId ?? null, branchName: e.branch?.name || "No branch" }),
+    ).sort((a, b) => b.total - a.total);
+
+    const byMonth = group(
+      (e) => e.date.toISOString().slice(0, 7),
+      (e) => ({ month: e.date.toISOString().slice(0, 7) }),
+    ).sort((a, b) => b.month.localeCompare(a.month));
+
+    const salaryTotal = roundMoney(expenses.filter((e) => e.salaryPayout).reduce((s, e) => s + e.amount, 0));
+    const largest = expenses.reduce((max, e) => (!max || e.amount > max.amount ? e : max), null);
+
+    res.json({
+      startDate: startDate || null,
+      endDate: endDate || null,
+      summary: {
+        total,
+        count: expenses.length,
+        average: expenses.length ? roundMoney(total / expenses.length) : 0,
+        salaryTotal,
+        largest: largest ? { id: largest.id, title: largest.title, amount: largest.amount } : null,
+        topCategory: byCategory[0] ? { name: byCategory[0].categoryName, total: byCategory[0].total } : null,
+      },
+      expenses,
+      byCategory,
+      byBranch,
+      byMonth,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Could not generate the expenses report" });
+  }
+});
+
 // ── Daily report ─────────────────────────────────────────────────────────────
 router.get("/daily", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {

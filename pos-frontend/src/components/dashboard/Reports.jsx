@@ -11,6 +11,7 @@ import UserReportSection from './UserReportSection'
 import StockAlertsSection from './StockAlertsSection'
 import BranchesReportSection from './BranchesReportSection'
 import ShippingReportSection from './ShippingReportSection'
+import ExpensesReportSection from './ExpensesReportSection'
 import Modal from '../Modal'
 import RefreshButton from '../RefreshButton'
 import { fmtDate } from '../../utils/dateFormat'
@@ -33,6 +34,8 @@ export default function Reports({ subSection = 'sales-report' }) {
   const [warehouses, setWarehouses] = useState([])
   const [reportBranchId, setReportBranchId] = useState(null)
   const [reportWarehouseId, setReportWarehouseId] = useState(null)
+  const [expenseCategories, setExpenseCategories] = useState([])
+  const [reportCategoryId, setReportCategoryId] = useState(null)
   const [exportFormat, setExportFormat] = useState(null)
   const [exportLayout, setExportLayout] = useState('both')
 
@@ -68,6 +71,9 @@ export default function Reports({ subSection = 'sales-report' }) {
     if (subSection === 'warehouse-report') {
       api.get('/warehouses').then(setWarehouses).catch(() => setWarehouses([]))
     }
+    if (subSection === 'expenses-report') {
+      api.get('/expenses/categories').then(setExpenseCategories).catch(() => setExpenseCategories([]))
+    }
   }, [subSection])
 
   // Layout ids are per report ('grids' means nothing on Payments), so switching
@@ -93,7 +99,7 @@ export default function Reports({ subSection = 'sales-report' }) {
   // Do NOT include startDate/endDate in the effect — DateRangeFilter calls loadWithDates directly
   // once both values are complete, avoiding partial-date requests.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { loadWithDates(startDate, endDate) }, [subSection, effectiveBranchId, reportWarehouseId])
+  useEffect(() => { loadWithDates(startDate, endDate) }, [subSection, effectiveBranchId, reportWarehouseId, reportCategoryId])
 
   /** `silent` keeps the current report on screen while it reloads. */
   async function loadWithDates(s = startDate, e = endDate, { silent = false } = {}) {
@@ -130,6 +136,9 @@ export default function Reports({ subSection = 'sales-report' }) {
         setData(await api.get(`/reports/branches${qs}`))
       } else if (subSection === 'shipping-report') {
         setData(await api.get(`/reports/shipping${qs}`))
+      } else if (subSection === 'expenses-report') {
+        if (reportCategoryId) params.append('categoryId', reportCategoryId)
+        setData(await api.get(`/reports/expenses${params.toString() ? '?' + params : ''}`))
       }
     } catch (err) {
       if (!silent) setData({ error: err.message })
@@ -147,6 +156,7 @@ export default function Reports({ subSection = 'sales-report' }) {
     'warehouse-report': 'Warehouse Report',
     'branches-report': 'Branches Report',
     'shipping-report': 'Shipping Report',
+    'expenses-report': 'Expenses Report',
   }
 
   const canExport = !loading && !!data && !data.error
@@ -166,6 +176,9 @@ export default function Reports({ subSection = 'sales-report' }) {
     if (subSection === 'warehouse-report') {
       meta[1] = `Scope: ${isAdmin ? 'All warehouses' : branchLabel}`
       meta.push(`Warehouse: ${warehouseLabel}`)
+    }
+    if (subSection === 'expenses-report') {
+      meta.push(`Category: ${reportCategoryId ? (expenseCategories.find(c => c.id === reportCategoryId)?.name ?? `Category #${reportCategoryId}`) : 'All categories'}`)
     }
     if (subSection === 'payments') meta[0] = 'Period: last 7 days'
     if (subSection === 'stock-alerts') meta[0] = 'Period: current stock levels'
@@ -230,6 +243,16 @@ export default function Reports({ subSection = 'sales-report' }) {
                   {w.name}{w.branch?.name ? ` · ${w.branch.name}` : ''}
                 </option>
               ))}
+            </select>
+          )}
+          {subSection === 'expenses-report' && (
+            <select
+              value={reportCategoryId ?? ''}
+              onChange={e => setReportCategoryId(e.target.value ? parseInt(e.target.value, 10) : null)}
+              style={{ minWidth: 160 }}
+            >
+              <option value="">All categories</option>
+              {expenseCategories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           )}
           {subSection !== 'stock-alerts' && (
@@ -347,6 +370,7 @@ function ReportBody({ type, data, fmt, title = '', onRefresh }) {
   if (type === 'stock-alerts') return <StockAlertsSection data={data} />
   if (type === 'branches-report') return <BranchesReportSection data={data} fmt={fmt} title={title} />
   if (type === 'shipping-report') return <ShippingReportSection data={data} fmt={fmt} />
+  if (type === 'expenses-report') return <ExpensesReportSection data={data} fmt={fmt} />
 
   if (type === 'warehouse-report') {
     return (
