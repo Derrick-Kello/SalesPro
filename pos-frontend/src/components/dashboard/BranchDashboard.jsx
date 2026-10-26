@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
+import { useAuth } from '../../context/AuthContext'
 import { useBranch } from '../../context/BranchContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { usePermissions } from '../../context/PermissionContext'
@@ -13,21 +15,13 @@ import { ReportStats, TOTAL_ROW_STYLE } from './reportUi'
 import {
   ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
 } from 'recharts'
-import { ChevronLeft, ChevronRight, RefreshCw, Target, ArrowLeft, Award } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronDown, RefreshCw, Target, ArrowLeft, Award } from 'lucide-react'
+import {
+  num, thisMonth, shiftMonth, monthLabel, ProgressBar, progressColor, useShortMoney, roleLabel, BranchCommissionBlocks,
+  commissionDetailsPath, tierRanges,
+} from './commissionUi'
 
 const COMPACT_QUERY = '(max-width: 640px)'
-const num = (n) => Number(n) || 0
-
-const thisMonth = () => new Date().toISOString().slice(0, 7)
-function shiftMonth(m, delta) {
-  const [y, mo] = m.split('-').map(Number)
-  return new Date(Date.UTC(y, mo - 1 + delta, 1)).toISOString().slice(0, 7)
-}
-function monthLabel(m) {
-  const [y, mo] = m.split('-').map(Number)
-  return new Date(Date.UTC(y, mo - 1, 1)).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
-}
-
 const STATUS = {
   REACHED:   { label: 'Target reached', badge: 'badge-success' },
   ON_TRACK:  { label: 'On track',       badge: 'badge-info' },
@@ -39,24 +33,6 @@ const STATUS = {
 function StatusBadge({ status }) {
   const s = STATUS[status] || STATUS.NO_TARGET
   return <span className={`badge ${s.badge}`}>{s.label}</span>
-}
-
-/** A thin bar filled to `value` percent. Past 100 it stays full. */
-function ProgressBar({ value, color = 'var(--primary)' }) {
-  const width = Math.max(0, Math.min(100, num(value)))
-  return (
-    <div style={{ height: 8, borderRadius: 999, background: 'var(--border)', overflow: 'hidden' }}>
-      <div style={{ width: `${width}%`, height: '100%', background: color, borderRadius: 999 }} />
-    </div>
-  )
-}
-
-const progressColor = (p) => (p == null ? 'var(--border2)' : p >= 100 ? 'var(--success)' : p >= 50 ? 'var(--primary)' : 'var(--warning)')
-
-/** Whole currency units for secondary figures, so tiles stay short on phones. */
-function useShortMoney() {
-  const { currency } = useCurrency()
-  return (n) => `${currency.symbol}${Math.round(num(n)).toLocaleString('en-US')}`
 }
 
 /**
@@ -388,12 +364,22 @@ function BranchDetail({ row, detail, calendar, fmt, compact, me }) {
   )
 }
 
-/** Everyone's commission for the month, for the people who pay it out. */
-function TeamCommission({ team, totalEarned, fmt }) {
+/**
+ * Everyone's commission for the month, for the people who pay it out. One line
+ * per person; someone selling in several branches opens into a block per
+ * branch, each on its own tier.
+ */
+function TeamCommission({ team, totalEarned, fmt, month }) {
   const short = useShortMoney()
+  const [open, setOpen] = useState(() => new Set())
   if (!team.length) return null
-  // People selling in more than one branch get a row per branch.
-  const multiBranch = new Set(team.filter((t, i) => team.findIndex((o) => o.userId === t.userId) !== i).map((t) => t.userId))
+  const toggle = (id) => setOpen((o) => {
+    const next = new Set(o)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+
   return (
     <div className="card overview-panel" style={{ marginTop: 20 }}>
       <div className="overview-panel-head">
@@ -401,7 +387,7 @@ function TeamCommission({ team, totalEarned, fmt }) {
         <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>Total to pay {fmt(totalEarned)}</span>
       </div>
       <div className="table-container">
-        <table className="data-table">
+        <table className="data-table cm-table">
           <thead>
             <tr>
               <th>Name</th>
@@ -409,48 +395,86 @@ function TeamCommission({ team, totalEarned, fmt }) {
               <th style={{ textAlign: 'right' }}>Tier</th>
               <th style={{ minWidth: 170 }}>Next tier</th>
               <th style={{ textAlign: 'right' }}>Commission</th>
+              <th aria-label="Details" />
             </tr>
           </thead>
           <tbody>
-            {team.map((t) => (
-              <tr key={`${t.userId}-${t.branchId}`}>
-                <td style={{ fontWeight: 600 }}>
-                  {t.name}
-                  <div style={{ fontSize: 12, color: 'var(--text-light)', fontWeight: 400 }}>
-                    {t.role.replace(/_/g, ' ').toLowerCase()}
-                    {t.branchName ? ` · ${t.branchName}` : t.sales > 0 ? ' · No branch' : ''}
-                    {multiBranch.has(t.userId) && ' (own tier)'}
-                  </div>
-                </td>
-                <td style={{ textAlign: 'right' }}>{fmt(t.sales)}</td>
-                <td style={{ textAlign: 'right', fontWeight: 600 }}>{t.qualified ? `${t.rate}%` : '—'}</td>
-                <td>
-                  {!t.hasRule ? <span style={{ color: 'var(--text-light)' }}>No commission</span>
-                    : t.topTier ? <span style={{ color: 'var(--success)', fontSize: 12.5 }}>Top tier</span>
-                    : (
-                      <>
-                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>{short(t.remaining)} to {t.nextRate}% at {short(t.nextFrom)}</div>
-                        <ProgressBar value={t.progress} color={progressColor(t.progress)} />
-                      </>
-                    )}
-                </td>
-                <td style={{ textAlign: 'right', fontWeight: 700, color: t.qualified ? 'var(--success)' : 'var(--text-muted)' }}>{fmt(t.earned)}</td>
-              </tr>
-            ))}
+            {team.map((t) => {
+              const multi = t.branches.length > 1
+              const one = t.branches[0]
+              const isOpen = multi && open.has(t.userId)
+              const earning = t.branches.filter((b) => b.qualified).length
+              return (
+                <Fragment key={t.userId}>
+                  <tr
+                    className={multi ? `cm-row${isOpen ? ' is-open' : ''}` : undefined}
+                    onClick={multi ? () => toggle(t.userId) : undefined}
+                  >
+                    <td style={{ fontWeight: 600 }}>
+                      <div className="cm-name">
+                        {multi && (
+                          <button
+                            type="button"
+                            className="cm-toggle"
+                            aria-expanded={isOpen}
+                            aria-label={`${isOpen ? 'Hide' : 'Show'} ${t.name}'s branches`}
+                            onClick={(e) => { e.stopPropagation(); toggle(t.userId) }}
+                          >
+                            <ChevronDown size={15} strokeWidth={2.2} />
+                          </button>
+                        )}
+                        <div>
+                          {t.name}
+                          <div style={{ fontSize: 12, color: 'var(--text-light)', fontWeight: 400 }}>
+                            {roleLabel(t.role)}
+                            {multi ? <> · <span className="cm-count">{t.branches.length} branches</span></>
+                              : one?.branchName ? ` · ${one.branchName}` : t.sales > 0 ? ' · No branch' : ''}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>{fmt(t.sales)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 600 }}>
+                      {multi ? <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}>Per branch</span>
+                        : one?.qualified ? `${one.rate}%` : '—'}
+                    </td>
+                    <td>
+                      {!t.hasRule ? <span style={{ color: 'var(--text-light)' }}>No commission</span>
+                        : multi ? (
+                          <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                            Earning in {earning} of {t.branches.length} branches
+                          </span>
+                        )
+                        : one.topTier ? <span style={{ color: 'var(--success)', fontSize: 12.5 }}>Top tier</span>
+                        : (
+                          <>
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>{short(one.remaining)} to {one.nextRate}% at {short(one.nextFrom)}</div>
+                            <ProgressBar value={one.progress} color={progressColor(one.progress)} />
+                          </>
+                        )}
+                    </td>
+                    <td style={{ textAlign: 'right', fontWeight: 700, color: t.earned > 0 ? 'var(--success)' : 'var(--text-muted)' }}>{fmt(t.earned)}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <Link className="btn btn-outline btn-sm" to={commissionDetailsPath(t.userId, month)} onClick={(e) => e.stopPropagation()}>
+                        Details
+                      </Link>
+                    </td>
+                  </tr>
+                  {isOpen && (
+                    <tr className="cm-expand">
+                      <td colSpan={6}>
+                        <BranchCommissionBlocks branches={t.branches} fmt={fmt} short={short} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
+            })}
           </tbody>
         </table>
       </div>
     </div>
   )
-}
-
-/** "20,000 – 39,999.99 · 1%" lines, so the admin sees each band's range. */
-function tierRanges(tiers) {
-  const n = (v) => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })
-  return tiers.map((t, i) => {
-    const next = tiers[i + 1]
-    return { ...t, range: next ? `${n(t.from)} – ${n(next.from - 0.01)}` : `${n(t.from)} and above` }
-  })
 }
 
 /** Editable list of tiers: each row is where the band starts and its percent. */
@@ -617,6 +641,7 @@ function CommissionRulesEditor({ onClose, onSaved }) {
  */
 export default function BranchDashboard() {
   const { selectedBranchId } = useBranch()
+  const { user } = useAuth()
   const { fmt } = useCurrency()
   const { can } = usePermissions()
   const { showError } = useAlert()
@@ -676,7 +701,14 @@ export default function BranchDashboard() {
   // Commission is per branch, so a branch view shows only that branch's share.
   const myBranches = commission?.me?.branches || []
   const myFocus = focus ? myBranches.find((b) => b.branchId === focus.branchId) : null
-  const team = commission?.team && focus ? commission.team.filter((t) => t.branchId === focus.branchId) : commission?.team
+  const team = commission?.team && focus
+    ? commission.team.flatMap((t) => {
+      const branches = t.branches.filter((b) => b.branchId === focus.branchId)
+      if (!branches.length) return []
+      const total = (key) => branches.reduce((s, b) => s + b[key], 0)
+      return [{ ...t, branches, sales: total('sales'), earned: total('earned'), transactions: total('transactions') }]
+    }).sort((a, b) => b.sales - a.sales)
+    : commission?.team
   const teamEarned = team && focus ? team.reduce((s, t) => s + t.earned, 0) : commission?.totalEarned
 
   return (
@@ -731,12 +763,17 @@ export default function BranchDashboard() {
       ) : (
         <>
           {!focus && myBranches.length > 0 && (
-            <div className="bd-tiles">
-              {myBranches.map((b) => (
-                <CommissionTile key={b.branchId ?? 'none'} me={b} fmt={fmt} short={short} wide
-                  branchName={myBranches.length > 1 ? b.branchName || 'No branch' : null} />
-              ))}
-            </div>
+            <>
+              <div className="bd-tiles" style={{ marginBottom: 8 }}>
+                {myBranches.map((b) => (
+                  <CommissionTile key={b.branchId ?? 'none'} me={b} fmt={fmt} short={short} wide
+                    branchName={myBranches.length > 1 ? b.branchName || 'No branch' : null} />
+                ))}
+              </div>
+              {user?.id != null && (
+                <Link className="cm-link" to={commissionDetailsPath(user.id, month)}>My commission details</Link>
+              )}
+            </>
           )}
 
           {focus && !focus.budgetSet && (
@@ -776,7 +813,7 @@ export default function BranchDashboard() {
               <BranchTable rows={data.branches} totals={totals} fmt={fmt} onOpen={(id) => setBranchId(String(id))} />
             </>
           )}
-          {team && <TeamCommission team={team} totalEarned={teamEarned} fmt={fmt} />}
+          {team && <TeamCommission team={team} totalEarned={teamEarned} fmt={fmt} month={month} />}
         </>
       )}
 

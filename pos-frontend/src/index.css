@@ -834,6 +834,68 @@ body {
   color: var(--text-muted);
 }
 
+/* Commission: one line per person, opening into a block per branch. */
+.cm-blocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+.cm-block .bd-tile-label { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); }
+.cm-block-foot {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.cm-block-foot > div { display: flex; justify-content: space-between; gap: 8px; }
+.cm-block-foot strong { color: var(--text); font-weight: 600; text-align: right; }
+.cm-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.cm-tag--branch { margin: 2px 6px 2px 0; background: var(--surface3); color: var(--text); font-size: 12px; font-weight: 500; }
+.cm-table .cm-row { cursor: pointer; }
+.cm-table .cm-row.is-open > td { border-bottom-color: transparent; }
+.cm-name { display: flex; align-items: center; gap: 8px; }
+.cm-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.cm-toggle svg { transition: transform 0.15s ease; }
+.cm-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.cm-count { color: var(--primary); font-weight: 600; }
+.cm-table .cm-expand > td { background: var(--surface2); padding: 12px 14px 16px; }
+.cm-link { display: inline-block; margin-bottom: 18px; font-size: 13px; font-weight: 600; color: var(--primary); }
+.cm-note {
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  padding: 12px 14px;
+  border-radius: 10px;
+  margin-bottom: 18px;
+  font-size: 13.5px;
+}
+@media (max-width: 640px) {
+  .cm-blocks { grid-template-columns: 1fr; gap: 10px; }
+}
+
 .bd-header { flex-wrap: wrap; gap: 12px; }
 .bd-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bd-controls-row { display: flex; align-items: center; gap: 8px; }

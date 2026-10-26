@@ -4,6 +4,7 @@ import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import CashierPage from './pages/CashierPage'
 import PurchaseMotherDetailsPage from './pages/PurchaseMotherDetailsPage'
+import CommissionDetailsPage from './pages/CommissionDetailsPage'
 import ChangePasswordPage from './pages/ChangePasswordPage'
 import { useAuth } from './context/AuthContext'
 import { AuthProvider } from './context/AuthContext'
@@ -70,6 +71,9 @@ function AppRoutes() {
       } />
       <Route path="/cashier" element={
         <ProtectedRoute><CashierPage /></ProtectedRoute>
+      } />
+      <Route path="/dashboard/commission/:userId" element={
+        <ProtectedRoute><CommissionDetailsPage /></ProtectedRoute>
       } />
       <Route path="/dashboard/purchase-history/details" element={
         <ProtectedRoute><PurchaseMotherDetailsPage /></ProtectedRoute>
