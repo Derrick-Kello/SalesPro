@@ -179,11 +179,31 @@ function commissionFor({ sales, tiers }) {
   };
 }
 
+/**
+ * A person's commission, one entry per branch. Each branch's sales pick their
+ * own tier, so sales in two branches are never added together.
+ * `salesRows`: [{ branchId, sales, transactions }]. `branchIds`: branches to
+ * list even with no sales yet, such as the ones the person is assigned to.
+ */
+function commissionByBranch({ salesRows = [], tiers, branchIds = [] }) {
+  const byBranch = new Map(branchIds.map((id) => [id, { sales: 0, transactions: 0 }]));
+  for (const r of salesRows) {
+    const cur = byBranch.get(r.branchId) || { sales: 0, transactions: 0 };
+    byBranch.set(r.branchId, { sales: cur.sales + num(r.sales), transactions: cur.transactions + num(r.transactions) });
+  }
+  return [...byBranch].map(([branchId, s]) => ({
+    branchId,
+    transactions: s.transactions,
+    ...commissionFor({ sales: s.sales, tiers }),
+  }));
+}
+
 module.exports = {
   monthCalendar,
   summarizeBranch,
   sumSummaries,
   commissionFor,
+  commissionByBranch,
   tiersOf,
   usesDefaultTiers,
   normalizeTiers,

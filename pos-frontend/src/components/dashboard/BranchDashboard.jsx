@@ -113,13 +113,16 @@ function OverheadTile({ row, fmt, short }) {
   )
 }
 
-/** The signed-in person's own commission: what they have earned and the way to the next tier. */
-function CommissionTile({ me, fmt, short, wide }) {
+/**
+ * The signed-in person's commission in one branch: what they have earned there
+ * and the way to the next tier. Each branch has its own tier.
+ */
+function CommissionTile({ me, fmt, short, wide, branchName }) {
   const color = me.topTier ? 'var(--success)' : progressColor(me.progress)
   return (
     <TargetTile
       wide={wide}
-      title="My commission"
+      title={branchName ? `My commission · ${branchName}` : 'My commission'}
       icon={Award}
       value={fmt(me.earned)}
       valueColor={me.qualified ? 'var(--success)' : undefined}
@@ -389,6 +392,8 @@ function BranchDetail({ row, detail, calendar, fmt, compact, me }) {
 function TeamCommission({ team, totalEarned, fmt }) {
   const short = useShortMoney()
   if (!team.length) return null
+  // People selling in more than one branch get a row per branch.
+  const multiBranch = new Set(team.filter((t, i) => team.findIndex((o) => o.userId === t.userId) !== i).map((t) => t.userId))
   return (
     <div className="card overview-panel" style={{ marginTop: 20 }}>
       <div className="overview-panel-head">
@@ -408,11 +413,13 @@ function TeamCommission({ team, totalEarned, fmt }) {
           </thead>
           <tbody>
             {team.map((t) => (
-              <tr key={t.userId}>
+              <tr key={`${t.userId}-${t.branchId}`}>
                 <td style={{ fontWeight: 600 }}>
                   {t.name}
                   <div style={{ fontSize: 12, color: 'var(--text-light)', fontWeight: 400 }}>
-                    {t.role.replace(/_/g, ' ').toLowerCase()}{t.branchName ? ` · ${t.branchName}` : ''}
+                    {t.role.replace(/_/g, ' ').toLowerCase()}
+                    {t.branchName ? ` · ${t.branchName}` : t.sales > 0 ? ' · No branch' : ''}
+                    {multiBranch.has(t.userId) && ' (own tier)'}
                   </div>
                 </td>
                 <td style={{ textAlign: 'right' }}>{fmt(t.sales)}</td>
@@ -666,6 +673,11 @@ export default function BranchDashboard() {
   }
   const focus = data?.focusBranchId != null ? data.branches.find((b) => b.branchId === data.focusBranchId) : null
   const totals = data?.totals
+  // Commission is per branch, so a branch view shows only that branch's share.
+  const myBranches = commission?.me?.branches || []
+  const myFocus = focus ? myBranches.find((b) => b.branchId === focus.branchId) : null
+  const team = commission?.team && focus ? commission.team.filter((t) => t.branchId === focus.branchId) : commission?.team
+  const teamEarned = team && focus ? team.reduce((s, t) => s + t.earned, 0) : commission?.totalEarned
 
   return (
     <div className="overview-page">
@@ -718,8 +730,13 @@ export default function BranchDashboard() {
         <p style={{ color: 'var(--text-muted)' }}>No branches to show.</p>
       ) : (
         <>
-          {commission?.me && !focus && (
-            <div className="bd-tiles"><CommissionTile me={commission.me} fmt={fmt} short={short} wide /></div>
+          {!focus && myBranches.length > 0 && (
+            <div className="bd-tiles">
+              {myBranches.map((b) => (
+                <CommissionTile key={b.branchId ?? 'none'} me={b} fmt={fmt} short={short} wide
+                  branchName={myBranches.length > 1 ? b.branchName || 'No branch' : null} />
+              ))}
+            </div>
           )}
 
           {focus && !focus.budgetSet && (
@@ -736,7 +753,7 @@ export default function BranchDashboard() {
                   <ArrowLeft size={13} /> All branches
                 </button>
               )}
-              <BranchDetail row={focus} detail={data.detail} calendar={data.calendar} fmt={fmt} compact={compact} me={commission?.me} />
+              <BranchDetail row={focus} detail={data.detail} calendar={data.calendar} fmt={fmt} compact={compact} me={myFocus} />
             </>
           ) : (
             <>
@@ -759,7 +776,7 @@ export default function BranchDashboard() {
               <BranchTable rows={data.branches} totals={totals} fmt={fmt} onOpen={(id) => setBranchId(String(id))} />
             </>
           )}
-          {commission?.team && <TeamCommission team={commission.team} totalEarned={commission.totalEarned} fmt={fmt} />}
+          {team && <TeamCommission team={team} totalEarned={teamEarned} fmt={fmt} />}
         </>
       )}
 
