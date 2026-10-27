@@ -128,6 +128,19 @@ function normalizeTiers(raw) {
   return tiers;
 }
 
+/**
+ * A month's own commission tiers per branch, from budget rows, as
+ * { branchId: tiers }. Branches without their own are left out.
+ */
+function branchTiersFrom(budgets) {
+  const out = {};
+  for (const b of budgets) {
+    const tiers = Array.isArray(b.commissionTiers) ? normalizeTiers(b.commissionTiers) : [];
+    if (tiers.length) out[b.branchId] = tiers;
+  }
+  return out;
+}
+
 /** True for a role the admin ticked to earn on the default tiers. */
 function usesDefaultTiers(rule) {
   return Boolean(rule?.tiers && !Array.isArray(rule.tiers) && rule.tiers.useDefault);
@@ -171,9 +184,8 @@ function commissionFor({ sales, tiers }) {
     target: list[0]?.from ?? 0,
     nextFrom: next ? next.from : null,
     nextRate: next ? next.rate : null,
+    // What a tier would pay is left out: staff see an amount only once they reach it.
     remaining: next ? roundMoney(Math.max(0, next.from - amount)) : 0,
-    // The least they would earn on reaching the next tier.
-    atNext: next ? roundMoney((next.from * next.rate) / 100) : null,
     topTier: Boolean(current) && !next,
     progress,
   };
@@ -184,8 +196,10 @@ function commissionFor({ sales, tiers }) {
  * own tier, so sales in two branches are never added together.
  * `salesRows`: [{ branchId, sales, transactions }]. `branchIds`: branches to
  * list even with no sales yet, such as the ones the person is assigned to.
+ * `branchTiers`: { branchId: tiers } for branches the admin gave their own
+ * targets; every other branch uses `tiers`.
  */
-function commissionByBranch({ salesRows = [], tiers, branchIds = [] }) {
+function commissionByBranch({ salesRows = [], tiers, branchIds = [], branchTiers = {} }) {
   const byBranch = new Map(branchIds.map((id) => [id, { sales: 0, transactions: 0 }]));
   for (const r of salesRows) {
     const cur = byBranch.get(r.branchId) || { sales: 0, transactions: 0 };
@@ -194,7 +208,8 @@ function commissionByBranch({ salesRows = [], tiers, branchIds = [] }) {
   return [...byBranch].map(([branchId, s]) => ({
     branchId,
     transactions: s.transactions,
-    ...commissionFor({ sales: s.sales, tiers }),
+    ownTargets: Boolean(branchTiers[branchId]),
+    ...commissionFor({ sales: s.sales, tiers: branchTiers[branchId] || tiers }),
   }));
 }
 
@@ -203,7 +218,7 @@ function commissionByBranch({ salesRows = [], tiers, branchIds = [] }) {
  * count, whoever made them, on that branch's own tier.
  * `branchSales`: { branchId: { sales, transactions } }.
  */
-function commissionForPrimaries({ primaryIds, branchSales, tiers }) {
+function commissionForPrimaries({ primaryIds, branchSales, tiers, branchTiers }) {
   return commissionByBranch({
     salesRows: primaryIds.map((branchId) => ({
       branchId,
@@ -211,6 +226,7 @@ function commissionForPrimaries({ primaryIds, branchSales, tiers }) {
       transactions: branchSales[branchId]?.transactions,
     })),
     tiers,
+    branchTiers,
   });
 }
 
@@ -224,5 +240,6 @@ module.exports = {
   tiersOf,
   usesDefaultTiers,
   normalizeTiers,
+  branchTiersFrom,
   DEFAULT_COMMISSION_TIERS,
 };

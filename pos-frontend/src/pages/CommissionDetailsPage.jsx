@@ -145,6 +145,15 @@ export default function CommissionDetailsPage() {
   const branches = data?.branches || []
   const soldIn = branches.filter((b) => b.sales > 0)
   const elsewhere = data?.elsewhere || []
+  // Branches with their own targets get their own ladder; the rest share the role's.
+  const ladders = []
+  for (const b of branches) {
+    if (!b.tiers?.length) continue
+    const key = `${b.ownTargets ? 'own' : 'role'}:${JSON.stringify(b.tiers)}`
+    const found = ladders.find((l) => l.key === key)
+    if (found) found.branches.push(b)
+    else ladders.push({ key, tiers: b.tiers, own: b.ownTargets, branches: [b] })
+  }
   const daily = (data?.daily || []).map((d) => ({ ...d, label: String(Number(d.day.slice(8))) }))
 
   return (
@@ -234,20 +243,30 @@ export default function CommissionDetailsPage() {
             )}
 
             <div className="overview-charts">
-              {data.tiers.length > 0 && (
+              {ladders.length > 0 && (
                 <div className="card overview-panel">
                   <div className="overview-panel-head"><h3>Tiers</h3></div>
                   <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: '0 0 10px' }}>
                     Each branch's sales pick its tier, and that rate is paid on all of the branch's sales.
                   </p>
-                  <TierLadder tiers={data.tiers} branches={branches} short={short} />
+                  {ladders.map((l) => (
+                    <div key={l.key} style={{ marginBottom: ladders.length > 1 ? 14 : 0 }}>
+                      {ladders.length > 1 && (
+                        <h4 style={{ margin: '0 0 6px', fontSize: 13.5 }}>
+                          {l.branches.map((b) => b.branchName || 'No branch').join(', ')}
+                          <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>{l.own ? ' · branch targets' : ' · role tiers'}</span>
+                        </h4>
+                      )}
+                      <TierLadder tiers={l.tiers} branches={l.branches} short={short} />
+                    </div>
+                  ))}
                 </div>
               )}
               <div className="card overview-panel">
                 <div className="overview-panel-head"><h3>Last {data.history.length} months</h3></div>
                 <History history={data.history} fmt={fmt} short={short} />
                 <p style={{ fontSize: 12, color: 'var(--text-light)', margin: '8px 0 0' }}>
-                  Past months are worked out on today's tiers and primary branches.
+                  Past months use today's role tiers and primary branches, with each month's own branch targets where set.
                 </p>
               </div>
             </div>

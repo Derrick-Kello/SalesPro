@@ -538,7 +538,8 @@ model ShippingExpense {
 
 // ── Branch budgets ────────────────────────────────────────────────────────────
 // What a branch should reach in a month: the overhead it must bring in to pay
-// its own running costs, and the sales it should make.
+// its own running costs, the sales it should make, and optionally its own
+// commission tiers for the branch's primary person.
 
 model BranchBudget {
   id             Int      @id @default(autoincrement())
@@ -547,6 +548,9 @@ model BranchBudget {
   month          String
   overheadTarget Float    @default(0)
   salesTarget    Float    @default(0)
+  /// [{ from, rate }] ascending: this branch's own commission tiers for the
+  /// month. Null means the person's role tiers apply.
+  commissionTiers Json?
   note           String?
   createdById    Int?
   createdAt      DateTime @default(now())

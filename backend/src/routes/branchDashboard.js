@@ -2,6 +2,7 @@
 // it, an overhead target to pay its own running costs and a sales target.
 
 const express = require("express");
+const { Prisma } = require("@prisma/client");
 const prisma = require("../prisma/client");
 const { authenticate, checkPermission } = require("../middleware/auth");
 const { resolveReportBranches, isBranchAccessible } = require("../utils/branchScope");
@@ -13,6 +14,7 @@ const {
   sumSummaries,
   commissionForPrimaries,
   normalizeTiers,
+  branchTiersFrom,
   DEFAULT_COMMISSION_TIERS,
 } = require("../utils/branchBudget");
 const {
@@ -231,22 +233,28 @@ router.get("/", checkPermission("branch_dashboard.view"), async (req, res) => {
   }
 });
 
-// The month's budget for every branch the user can set one for.
+// The month's budget for every branch the user can set one for. Those who
+// manage commission also get each branch's own commission tiers (null when the
+// role tiers apply) and the default tiers to start a branch's own from.
 router.get("/budgets", checkPermission("branch_budgets.manage"), async (req, res) => {
   try {
     const month = monthOf(req.query.month);
-    const branches = await branchesInScope(req);
+    const [branches, canSetCommission] = await Promise.all([branchesInScope(req), canManageCommission(req.user)]);
     const budgets = await prisma.branchBudget.findMany({
       where: { month, branchId: { in: branches.map((b) => b.id) } },
     });
     const by = Object.fromEntries(budgets.map((b) => [b.branchId, b]));
+    const ownTiers = canSetCommission ? branchTiersFrom(budgets) : {};
     res.json({
       month,
+      canSetCommission,
+      defaultTiers: canSetCommission ? (await loadCommissionTiers(prisma)).defaults : null,
       budgets: branches.map((b) => ({
         branchId: b.id,
         branchName: b.name.trim(),
         overheadTarget: by[b.id]?.overheadTarget ?? 0,
         salesTarget: by[b.id]?.salesTarget ?? 0,
+        ...(canSetCommission ? { commissionTiers: ownTiers[b.id] ?? null } : {}),
         note: by[b.id]?.note ?? null,
         set: Boolean(by[b.id]),
       })),
@@ -256,12 +264,16 @@ router.get("/budgets", checkPermission("branch_budgets.manage"), async (req, res
   }
 });
 
-// Save the month's budgets. Body: { budgets: [{ branchId, overheadTarget, salesTarget, note }] }.
-// A branch with both targets at zero and no note has its budget cleared.
+// Save the month's budgets.
+// Body: { budgets: [{ branchId, overheadTarget, salesTarget, commissionTiers, note }] }.
+// `commissionTiers` is null for the role tiers or the branch's own list; it is
+// only read from those who manage commission, and kept as it was for anyone else.
+// A branch with both targets at zero, no own tiers and no note has its budget cleared.
 router.put("/budgets/:month", checkPermission("branch_budgets.manage"), async (req, res) => {
   try {
     const month = monthOf(req.params.month);
     const list = Array.isArray(req.body.budgets) ? req.body.budgets : [];
+    const canSetCommission = await canManageCommission(req.user);
     const clean = [];
     for (const b of list) {
       const branchId = parseInt(b.branchId, 10);
@@ -273,17 +285,43 @@ router.put("/budgets/:month", checkPermission("branch_budgets.manage"), async (r
         throw httpError(400, "Targets must be zero or more");
       }
       const note = b.note ? String(b.note).trim() || null : null;
-      clean.push({ branchId, overheadTarget, salesTarget, note });
+      const row = { branchId, overheadTarget, salesTarget, note };
+      if (canSetCommission && b.commissionTiers !== undefined) {
+        let tiers = null;
+        if (b.commissionTiers !== null) {
+          try { tiers = normalizeTiers(b.commissionTiers); } catch (e) { throw httpError(400, e.message); }
+          if (!tiers.length) throw httpError(400, "Add at least one commission tier, or use the role tiers");
+        }
+        row.commissionTiers = tiers;
+      }
+      clean.push(row);
     }
+
+    // Own tiers already saved keep a row alive when this save does not touch them.
+    const existing = await prisma.branchBudget.findMany({
+      where: { month, branchId: { in: clean.map((b) => b.branchId) } },
+      select: { branchId: true, commissionTiers: true },
+    });
+    const savedTiers = branchTiersFrom(existing);
+    const hasTiers = (b) => (b.commissionTiers !== undefined ? Boolean(b.commissionTiers) : Boolean(savedTiers[b.branchId]));
+    const tiersData = (b) => (b.commissionTiers === undefined ? {} : { commissionTiers: b.commissionTiers ?? Prisma.DbNull });
 
     await prisma.$transaction(
       clean.map((b) =>
-        b.overheadTarget === 0 && b.salesTarget === 0 && !b.note
+        b.overheadTarget === 0 && b.salesTarget === 0 && !b.note && !hasTiers(b)
           ? prisma.branchBudget.deleteMany({ where: { branchId: b.branchId, month } })
           : prisma.branchBudget.upsert({
               where: { branchId_month: { branchId: b.branchId, month } },
-              update: { overheadTarget: b.overheadTarget, salesTarget: b.salesTarget, note: b.note },
-              create: { ...b, month, createdById: req.user.id },
+              update: { overheadTarget: b.overheadTarget, salesTarget: b.salesTarget, note: b.note, ...tiersData(b) },
+              create: {
+                branchId: b.branchId,
+                overheadTarget: b.overheadTarget,
+                salesTarget: b.salesTarget,
+                note: b.note,
+                ...tiersData(b),
+                month,
+                createdById: req.user.id,
+              },
             })
       )
     );
@@ -354,12 +392,12 @@ const sumOf = (rows, key) => roundMoney(rows.reduce((s, r) => s + num(r[key]), 0
  * holds every sale per branch; each branch also notes what the person sold
  * there themselves.
  */
-async function commissionForPeople({ people, month, branchSales, tiersFor, branchName }) {
+async function commissionForPeople({ people, month, branchSales, tiersFor, branchTiers, branchName }) {
   const own = await salesByUserBranch(month, people.map((p) => p.id));
   const out = {};
   for (const p of people) {
     const mine = Object.fromEntries((own[p.id] || []).map((r) => [r.branchId, r.sales]));
-    const branches = withBranchNames(commissionForPrimaries({ primaryIds: p.primaryIds, branchSales, tiers: tiersFor(p.role) }), branchName)
+    const branches = withBranchNames(commissionForPrimaries({ primaryIds: p.primaryIds, branchSales, tiers: tiersFor(p.role), branchTiers }), branchName)
       .map((b) => ({ ...b, ownSales: roundMoney(num(mine[b.branchId])), isMain: b.branchId === p.primaryIds[0] }))
       .sort((a, b) => b.sales - a.sales);
     out[p.id] = {
@@ -391,8 +429,14 @@ router.get("/commission", checkPermission("branch_dashboard.view"), async (req, 
     const branchIds = manager
       ? Object.keys(branchName).map(Number)
       : [...new Set(people.flatMap((p) => p.primaryIds))];
-    const branchSales = branchIds.length ? await salesByBranch(branchIds, month) : {};
-    const results = await commissionForPeople({ people, month, branchSales, tiersFor, branchName });
+    const [branchSales, budgets] = branchIds.length
+      ? await Promise.all([
+          salesByBranch(branchIds, month),
+          prisma.branchBudget.findMany({ where: { month, branchId: { in: branchIds } }, select: { branchId: true, commissionTiers: true } }),
+        ])
+      : [{}, []];
+    const branchTiers = branchTiersFrom(budgets);
+    const results = await commissionForPeople({ people, month, branchSales, tiersFor, branchTiers, branchName });
 
     const mine = earners.find((h) => h.id === req.user.id);
     const me = mine ? { role: mine.role, ...results[mine.id] } : null;
@@ -466,17 +510,20 @@ router.get("/commission/people/:userId", checkPermission("branch_dashboard.view"
       loadPrimaryHolders(prisma),
       branchSalesBy("YYYY-MM-DD", start),
       branchSalesBy("YYYY-MM", historyStart),
-      prisma.branchBudget.findMany({ where: { month, branchId: { in: primaryIds } } }),
+      prisma.branchBudget.findMany({ where: { month: { gte: addMonths(month, 1 - HISTORY_MONTHS), lte: month }, branchId: { in: primaryIds } } }),
     ]);
 
     const tiers = tiersFor(person.role);
     const ownRows = own[userId] || [];
     const ownBy = Object.fromEntries(ownRows.map((r) => [r.branchId, r]));
-    const targetBy = Object.fromEntries(budgets.map((b) => [b.branchId, b.salesTarget]));
+    const monthBudgets = budgets.filter((b) => b.month === month);
+    const targetBy = Object.fromEntries(monthBudgets.map((b) => [b.branchId, b.salesTarget]));
+    // Each month's own branch tiers, so history is paid on what was set then.
+    const branchTiersIn = (m) => branchTiersFrom(budgets.filter((b) => b.month === m));
     const thisMonth = {};
     for (const r of history) if (r.bucket === month) thisMonth[r.branchId] = r;
 
-    const branches = withBranchNames(commissionForPrimaries({ primaryIds, branchSales: thisMonth, tiers }), branchName)
+    const branches = withBranchNames(commissionForPrimaries({ primaryIds, branchSales: thisMonth, tiers, branchTiers: branchTiersIn(month) }), branchName)
       .map((r) => {
         const ownSales = roundMoney(num(ownBy[r.branchId]?.sales));
         const target = roundMoney(num(targetBy[r.branchId]));
@@ -516,13 +563,14 @@ router.get("/commission/people/:userId", checkPermission("branch_dashboard.view"
       days.push({ day, ...(byDay[day] || {}) });
     }
 
-    // Past months use today's tiers and primary branches, since earlier ones are not kept.
+    // Past months use today's role tiers and primary branches, since earlier ones
+    // are not kept. Branch tiers are kept per month, so those are the ones set then.
     const byMonth = {};
     for (const r of history) (byMonth[r.bucket] ||= {})[r.branchId] = r;
     const months = [];
     for (let i = HISTORY_MONTHS - 1; i >= 0; i--) {
       const m = addMonths(month, -i);
-      const rows = withBranchNames(commissionForPrimaries({ primaryIds, branchSales: byMonth[m] || {}, tiers }), branchName);
+      const rows = withBranchNames(commissionForPrimaries({ primaryIds, branchSales: byMonth[m] || {}, tiers, branchTiers: branchTiersIn(m) }), branchName);
       months.push({
         month: m,
         sales: sumOf(rows, "sales"),

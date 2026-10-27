@@ -6,7 +6,6 @@ const {
   resolveBranchWhere,
   resolveBranchSqlFilter,
   resolveReportBranches,
-  getUserBranchIds,
   resolveWarehouseScope,
 } = require("../utils/branchScope");
 const { shippingTotals, shippingHistory, dateClause } = require("../utils/shippingLedger");
@@ -267,8 +266,9 @@ function rollupStockValue(summaries) {
 router.get("/overview-stats", authenticate, checkPermission("dashboard.view"), (req, res) => {
   const branchWhere = resolveBranchWhere(req, "branchId");
   const branchFilter = resolveBranchSqlFilter(req, "branchId");
-  const branchKey = req.query.branchId ? req.query.branchId : (getUserBranchIds(req.user).join("_") || "all");
-  const cacheKey = req.user.role === "ADMIN" && !req.query.branchId ? "overview-stats" : `overview-stats-scope-${branchKey}`;
+  // Keyed on the branches actually in scope, so two scopes never share an entry.
+  const { branchIds: scopeIds } = resolveReportBranches(req);
+  const cacheKey = scopeIds ? `overview-stats-scope-${scopeIds.join("_")}` : "overview-stats";
 
   return cached(cacheKey, async () => {
     const now = new Date();
@@ -850,23 +850,13 @@ router.get("/inventory", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
 // ── Branches report (outlet profile + stock + trading in period) ─────────────
 router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
-    // Set only when one branch is in scope; a multi-branch user with no filter gets all of theirs.
-    const { single: scopeBranchId } = resolveReportBranches(req);
+    // `single` is set only when one branch is in scope; picking several, or a
+    // multi-branch user with no filter, covers each of them.
+    const { branchIds: scopeIds, single: scopeBranchId } = resolveReportBranches(req);
     const seeShipping = await canSeeShipping(req);
     const { startDate, endDate } = req.query;
 
-    const branchWhere = {};
-    if (scopeBranchId !== undefined && scopeBranchId !== null) branchWhere.id = scopeBranchId;
-    if (req.user.role !== "ADMIN") {
-      const allowed = getUserBranchIds(req.user);
-      if (req.query.branchId && allowed.includes(parseInt(req.query.branchId, 10))) {
-        branchWhere.id = parseInt(req.query.branchId, 10);
-      } else {
-        branchWhere.id = { in: allowed.length ? allowed : [-1] };
-      }
-    } else if (req.query.branchId) {
-      branchWhere.id = parseInt(req.query.branchId, 10);
-    }
+    const branchWhere = scopeIds ? { id: { in: scopeIds } } : {};
 
     const branches = await prisma.branch.findMany({
       where: branchWhere,
@@ -962,7 +952,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         where:
           scopeBranchId !== undefined && scopeBranchId !== null
             ? { branchId: scopeBranchId }
-            : req.user.role === "ADMIN"
+            : scopeIds === null
               ? { OR: [{ branchId: { in: branchIds } }, { branchId: null }] }
               : { branchId: { in: branchIds } },
         select: { id: true, fullName: true, username: true, role: true, isActive: true, branchId: true },

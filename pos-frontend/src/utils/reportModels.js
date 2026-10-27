@@ -304,7 +304,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
           ? [r.branchName, money(r.totalDiscount), money(r.totalShipping)]
           : [r.branchName, money(r.totalDiscount)])),
         footer: [
-          `Total (${data.branchId == null ? 'all branches' : 'this branch'})`,
+          `Total (${data.branchId == null ? 'branches shown' : 'this branch'})`,
           money(data.totalDiscountApplied),
           ...(seeShipping ? [money(data.totalShippingCharges)] : []),
         ],
@@ -319,7 +319,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         align: ['left', 'right', 'right', 'right'],
         rows: overheadRows.map((r) => [r.branchName, money(r.overheadCollected), money(r.expenses), money(r.balance)]),
         footer: [
-          `Total (${data.branchId == null ? 'all branches' : 'this branch'})`,
+          `Total (${data.branchId == null ? 'branches shown' : 'this branch'})`,
           money(sum(overheadRows, (r) => r.overheadCollected)),
           money(sum(overheadRows, (r) => r.expenses)),
           money(sum(overheadRows, (r) => r.balance)),

@@ -109,39 +109,60 @@ function CommissionTile({ me, fmt, short, wide, branchName }) {
       barColor={color}
       hint={me.topTier
         ? `Top tier: ${me.rate}% on every sale this month`
-        : <><strong>{short(me.remaining)}</strong> more to reach {me.nextRate}% ({short(me.atNext)}+)</>}
+        : me.qualified
+          ? <><strong>{short(me.remaining)}</strong> more to reach the {me.nextRate}% tier</>
+          : <><strong>{short(me.remaining)}</strong> more to reach your target</>}
     />
   )
 }
 
+/**
+ * The month's budget per branch: overhead and sales targets, and for those who
+ * manage commission, the commission targets the branch's primary person earns
+ * on. A branch left on the role tiers uses whatever the commission rules say.
+ */
 function BudgetEditor({ month, onClose, onSaved }) {
   const { fmt } = useCurrency()
   const { showError, showSuccess } = useAlert()
   const [rows, setRows] = useState(null)
+  const [commission, setCommission] = useState({ canSet: false, defaultTiers: [] })
+  const [openTiers, setOpenTiers] = useState(null) // branchId whose commission targets are showing
   const [saving, saveError, runSave] = useAsync()
 
   async function load(m) {
     const data = await api.get(`/branch-dashboard/budgets?month=${m}`)
-    return data.budgets.map((b) => ({
-      ...b,
-      overheadTarget: b.overheadTarget ? String(b.overheadTarget) : '',
-      salesTarget: b.salesTarget ? String(b.salesTarget) : '',
-      note: b.note || '',
-    }))
+    return {
+      canSet: Boolean(data.canSetCommission),
+      defaultTiers: data.defaultTiers || [],
+      rows: data.budgets.map((b) => ({
+        ...b,
+        overheadTarget: b.overheadTarget ? String(b.overheadTarget) : '',
+        salesTarget: b.salesTarget ? String(b.salesTarget) : '',
+        ownTiers: b.commissionTiers ? asDraft(b.commissionTiers) : null,
+        note: b.note || '',
+      })),
+    }
   }
 
   useEffect(() => {
-    load(month).then(setRows).catch((err) => { showError(err.message); onClose() })
+    load(month)
+      .then((d) => { setRows(d.rows); setCommission({ canSet: d.canSet, defaultTiers: d.defaultTiers }) })
+      .catch((err) => { showError(err.message); onClose() })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month])
 
   async function copyLastMonth() {
     try {
-      const last = await load(shiftMonth(month, -1))
+      const last = (await load(shiftMonth(month, -1))).rows
       if (!last.some((b) => b.set)) { showError(`No budgets were set for ${monthLabel(shiftMonth(month, -1))}`); return }
       const byId = Object.fromEntries(last.map((b) => [b.branchId, b]))
       setRows((rs) => rs.map((r) => (byId[r.branchId]?.set
-        ? { ...r, overheadTarget: byId[r.branchId].overheadTarget, salesTarget: byId[r.branchId].salesTarget }
+        ? {
+            ...r,
+            overheadTarget: byId[r.branchId].overheadTarget,
+            salesTarget: byId[r.branchId].salesTarget,
+            ...(commission.canSet ? { ownTiers: byId[r.branchId].ownTiers } : {}),
+          }
         : r)))
     } catch (err) { showError(err.message) }
   }
@@ -155,6 +176,7 @@ function BudgetEditor({ month, onClose, onSaved }) {
           branchId: r.branchId,
           overheadTarget: Number(r.overheadTarget) || 0,
           salesTarget: Number(r.salesTarget) || 0,
+          ...(commission.canSet ? { commissionTiers: r.ownTiers ? fromDraft(r.ownTiers) : null } : {}),
           note: r.note,
         })),
       })
@@ -179,7 +201,9 @@ function BudgetEditor({ month, onClose, onSaved }) {
     >
       <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 0 }}>
         <strong>Overhead target</strong> is what the branch must bring in this month to pay its own running costs (rent, salaries, utilities).{' '}
-        <strong>Sales target</strong> is what it should sell. Leave both empty to clear a branch&apos;s budget.
+        <strong>Sales target</strong> is what it should sell.
+        {commission.canSet && <> <strong>Commission</strong> sets the sales the branch&apos;s primary person must reach to earn, and at what percent. Staff only see what they earn once they reach a target.</>}
+        {' '}Leave everything empty to clear a branch&apos;s budget.
       </p>
       {!rows ? (
         <div style={{ padding: 24, color: 'var(--text-muted)' }}>Loading…</div>
@@ -191,12 +215,14 @@ function BudgetEditor({ month, onClose, onSaved }) {
                 <th>Branch</th>
                 <th style={{ textAlign: 'right' }}>Overhead target</th>
                 <th style={{ textAlign: 'right' }}>Sales target</th>
+                {commission.canSet && <th>Commission</th>}
                 <th>Note</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.branchId}>
+                <Fragment key={r.branchId}>
+                <tr>
                   <td style={{ fontWeight: 600 }}>{r.branchName}</td>
                   <td style={{ textAlign: 'right' }}>
                     <input type="number" min="0" step="0.01" value={r.overheadTarget} placeholder="0.00"
@@ -206,11 +232,59 @@ function BudgetEditor({ month, onClose, onSaved }) {
                     <input type="number" min="0" step="0.01" value={r.salesTarget} placeholder="0.00"
                       onChange={(e) => set(r.branchId, { salesTarget: e.target.value })} style={{ maxWidth: 140, textAlign: 'right' }} />
                   </td>
+                  {commission.canSet && (
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        aria-expanded={openTiers === r.branchId}
+                        onClick={() => setOpenTiers((id) => (id === r.branchId ? null : r.branchId))}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      >
+                        {r.ownTiers ? `Own targets (${r.ownTiers.length})` : 'Role tiers'}
+                        <ChevronDown size={14} strokeWidth={2} style={{ transform: openTiers === r.branchId ? 'rotate(180deg)' : 'none' }} />
+                      </button>
+                    </td>
+                  )}
                   <td>
                     <input value={r.note || ''} placeholder="Optional"
                       onChange={(e) => set(r.branchId, { note: e.target.value })} />
                   </td>
                 </tr>
+                {commission.canSet && openTiers === r.branchId && (
+                  <tr>
+                    <td colSpan={5} style={{ background: 'var(--surface2)' }}>
+                      {r.ownTiers ? (
+                        <>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                            <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                              Commission targets for {r.branchName} in {monthLabel(month)}
+                            </span>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => set(r.branchId, { ownTiers: null })}>
+                              Use role tiers
+                            </button>
+                          </div>
+                          <TierEditor tiers={r.ownTiers} onChange={(tiers) => set(r.branchId, { ownTiers: tiers })} />
+                        </>
+                      ) : (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                            {r.branchName} uses the tiers set for each role under Commission rules.
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            // Start from the default tiers so only the differences need typing.
+                            onClick={() => set(r.branchId, { ownTiers: asDraft(commission.defaultTiers.length ? commission.defaultTiers : [{ from: '', rate: '' }]) })}
+                          >
+                            Set targets for this branch
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
             <tfoot>
@@ -218,6 +292,7 @@ function BudgetEditor({ month, onClose, onSaved }) {
                 <td>Total</td>
                 <td style={{ textAlign: 'right' }}>{fmt(totalOverhead)}</td>
                 <td style={{ textAlign: 'right' }}>{fmt(totalSales)}</td>
+                {commission.canSet && <td />}
                 <td />
               </tr>
             </tfoot>

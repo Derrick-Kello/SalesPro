@@ -221,7 +221,7 @@ export default function ProfitLossReportSection({ data, fmt }) {
               {filteredRows.length > 0 && (
                 <tfoot>
                   <tr style={TOTAL_ROW_STYLE}>
-                    <td colSpan={2}>Total ({data.branchId == null ? 'all branches' : 'this branch'})</td>
+                    <td colSpan={2}>Total ({data.branchId == null ? 'branches shown' : 'this branch'})</td>
                     <td style={{ textAlign: 'right' }}>{fmt(branchTotals.discount)}</td>
                     {seeShipping && <td style={{ textAlign: 'right' }}>{fmt(branchTotals.shipping)}</td>}
                   </tr>
@@ -272,7 +272,7 @@ export default function ProfitLossReportSection({ data, fmt }) {
               {filteredOverhead.length > 0 && (
                 <tfoot>
                   <tr style={TOTAL_ROW_STYLE}>
-                    <td colSpan={2}>Total ({data.branchId == null ? 'all branches' : 'this branch'})</td>
+                    <td colSpan={2}>Total ({data.branchId == null ? 'branches shown' : 'this branch'})</td>
                     <td style={{ textAlign: 'right' }}>{fmt(overheadTotals.collected)}</td>
                     <td style={{ textAlign: 'right' }}>{fmt(overheadTotals.expenses)}</td>
                     <td style={{ textAlign: 'right' }}>{fmt(overheadTotals.balance)}</td>

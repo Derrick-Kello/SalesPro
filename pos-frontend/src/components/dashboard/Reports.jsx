@@ -14,6 +14,7 @@ import ShippingReportSection from './ShippingReportSection'
 import ExpensesReportSection from './ExpensesReportSection'
 import Modal from '../Modal'
 import RefreshButton from '../RefreshButton'
+import BranchMultiSelect from '../BranchMultiSelect'
 import { fmtDate } from '../../utils/dateFormat'
 import DateRangeFilter from '../DateRangeFilter'
 import { FileDown, FileText } from 'lucide-react'
@@ -32,7 +33,7 @@ export default function Reports({ subSection = 'sales-report' }) {
   const [endDate, setEndDate] = useState('')
   const [branches, setBranches] = useState([])
   const [warehouses, setWarehouses] = useState([])
-  const [reportBranchId, setReportBranchId] = useState(null)
+  const [reportBranchIds, setReportBranchIds] = useState([])
   const [reportWarehouseId, setReportWarehouseId] = useState(null)
   const [expenseCategories, setExpenseCategories] = useState([])
   const [reportCategoryId, setReportCategoryId] = useState(null)
@@ -46,18 +47,17 @@ export default function Reports({ subSection = 'sales-report' }) {
 
   // Admins pick from every branch. Anyone else assigned to more than one branch
   // (General Manager, supervisors) picks from their own; the server only honours
-  // a branch they are assigned to, and with none picked it covers all of them.
+  // branches they are assigned to, and with none picked it covers all of them.
+  // Several can be picked at once to see them together.
   const canPickBranch = isAdmin || branches.length > 1
-  const pickedBranchId =
-    reportBranchId != null && (isAdmin || branches.some((b) => b.id === reportBranchId))
-      ? reportBranchId
-      : null
+  const pickedBranchIds = reportBranchIds.filter((id) => isAdmin || branches.some((b) => b.id === id))
 
-  // Non-admins send no branch unless they pick one: the server then covers every
+  // Non-admins send no branch unless they pick some: the server then covers every
   // branch they are assigned to, the same way an admin's "All branches" works.
-  const effectiveBranchId = branchPickerReport
-    ? (isAdmin ? (reportBranchId ?? selectedBranchId) : pickedBranchId)
-    : null
+  const effectiveBranchIds = !branchPickerReport ? []
+    : pickedBranchIds.length ? pickedBranchIds
+      : isAdmin && selectedBranchId ? [selectedBranchId] : []
+  const branchParam = effectiveBranchIds.join(',')
 
   // The picker list, which also lets exports name the branch.
   useEffect(() => {
@@ -82,8 +82,8 @@ export default function Reports({ subSection = 'sales-report' }) {
 
   const warehousesForFilter = warehouses.filter(
     (w) =>
-      !effectiveBranchId ||
-      w.branchId === effectiveBranchId ||
+      !effectiveBranchIds.length ||
+      effectiveBranchIds.includes(w.branchId) ||
       w.branchId == null,
   )
 
@@ -93,13 +93,13 @@ export default function Reports({ subSection = 'sales-report' }) {
     if (!warehousesForFilter.some((w) => w.id === reportWarehouseId)) {
       setReportWarehouseId(null)
     }
-  }, [subSection, effectiveBranchId, warehouses, reportWarehouseId])
+  }, [subSection, branchParam, warehouses, reportWarehouseId])
 
   // Date inputs are only applied when the user picks a complete date (or on subSection/branch change).
   // Do NOT include startDate/endDate in the effect — DateRangeFilter calls loadWithDates directly
   // once both values are complete, avoiding partial-date requests.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { loadWithDates(startDate, endDate) }, [subSection, effectiveBranchId, reportWarehouseId, reportCategoryId])
+  useEffect(() => { loadWithDates(startDate, endDate) }, [subSection, branchParam, reportWarehouseId, reportCategoryId])
 
   /** `silent` keeps the current report on screen while it reloads. */
   async function loadWithDates(s = startDate, e = endDate, { silent = false } = {}) {
@@ -108,7 +108,7 @@ export default function Reports({ subSection = 'sales-report' }) {
       const params = new URLSearchParams()
       if (s) params.append('startDate', s)
       if (e) params.append('endDate', e)
-      if (effectiveBranchId) params.append('branchId', effectiveBranchId)
+      if (branchParam) params.append('branchId', branchParam)
       const qs = params.toString() ? '?' + params : ''
 
       if (subSection === 'warehouse-report') {
@@ -116,7 +116,7 @@ export default function Reports({ subSection = 'sales-report' }) {
         if (reportWarehouseId) wp.append('warehouseId', reportWarehouseId)
         if (s) wp.append('startDate', s)
         if (e) wp.append('endDate', e)
-        if (effectiveBranchId) wp.append('branchId', effectiveBranchId)
+        if (branchParam) wp.append('branchId', branchParam)
         const wqs = wp.toString() ? '?' + wp : ''
         setData(await api.get(`/reports/warehouse${wqs}`))
         return
@@ -162,8 +162,8 @@ export default function Reports({ subSection = 'sales-report' }) {
   const canExport = !loading && !!data && !data.error
 
   function currentModel(layout = 'both') {
-    const branchLabel = effectiveBranchId
-      ? (branches.find(b => b.id === effectiveBranchId)?.name ?? `Branch #${effectiveBranchId}`)
+    const branchLabel = effectiveBranchIds.length
+      ? effectiveBranchIds.map((id) => branches.find(b => b.id === id)?.name ?? `Branch #${id}`).join(', ')
       : (isAdmin ? 'All branches' : branches.length === 1 ? branches[0].name : 'All my branches')
     const warehouseLabel = reportWarehouseId
       ? (warehouses.find(w => w.id === reportWarehouseId)?.name ?? `Warehouse #${reportWarehouseId}`)
@@ -220,14 +220,12 @@ export default function Reports({ subSection = 'sales-report' }) {
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           {canPickBranch && branchPickerReport && branches.length > 0 && (
-            <select
-              value={(isAdmin ? reportBranchId : pickedBranchId) ?? ''}
-              onChange={e => setReportBranchId(e.target.value ? parseInt(e.target.value) : null)}
-              style={{ minWidth: 140 }}
-            >
-              <option value="">{isAdmin ? 'All Branches' : 'All my branches'}</option>
-              {branches.filter(b => b.isActive).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <BranchMultiSelect
+              branches={branches.filter(b => b.isActive)}
+              value={pickedBranchIds}
+              onChange={setReportBranchIds}
+              allLabel={isAdmin ? 'All branches' : 'All my branches'}
+            />
           )}
           {subSection === 'warehouse-report' && (
             <select
