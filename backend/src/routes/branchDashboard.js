@@ -235,7 +235,8 @@ router.get("/", checkPermission("branch_dashboard.view"), async (req, res) => {
 
 // The month's budget for every branch the user can set one for. Those who
 // manage commission also get each branch's own commission tiers (null when the
-// role tiers apply) and the default tiers to start a branch's own from.
+// role tiers apply), the default tiers to start a branch's own from, and who
+// earns there with the tiers their role would give them.
 router.get("/budgets", checkPermission("branch_budgets.manage"), async (req, res) => {
   try {
     const month = monthOf(req.query.month);
@@ -245,16 +246,27 @@ router.get("/budgets", checkPermission("branch_budgets.manage"), async (req, res
     });
     const by = Object.fromEntries(budgets.map((b) => [b.branchId, b]));
     const ownTiers = canSetCommission ? branchTiersFrom(budgets) : {};
+    let defaultTiers = null;
+    let earnerAt = () => null;
+    if (canSetCommission) {
+      const [{ defaults, tiersFor, earns }, holders] = await Promise.all([loadCommissionTiers(prisma), loadPrimaryHolders(prisma)]);
+      defaultTiers = defaults;
+      const earners = holders.filter((h) => earns(h.role));
+      earnerAt = (branchId) => {
+        const h = earners.find((e) => e.primaryIds.includes(branchId));
+        return h ? { name: h.fullName, role: h.role, roleTiers: tiersFor(h.role) } : null;
+      };
+    }
     res.json({
       month,
       canSetCommission,
-      defaultTiers: canSetCommission ? (await loadCommissionTiers(prisma)).defaults : null,
+      defaultTiers,
       budgets: branches.map((b) => ({
         branchId: b.id,
         branchName: b.name.trim(),
         overheadTarget: by[b.id]?.overheadTarget ?? 0,
         salesTarget: by[b.id]?.salesTarget ?? 0,
-        ...(canSetCommission ? { commissionTiers: ownTiers[b.id] ?? null } : {}),
+        ...(canSetCommission ? { commissionTiers: ownTiers[b.id] ?? null, earner: earnerAt(b.id) } : {}),
         note: by[b.id]?.note ?? null,
         set: Boolean(by[b.id]),
       })),
