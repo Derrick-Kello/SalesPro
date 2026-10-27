@@ -7,26 +7,25 @@ const { authenticate, authorize, checkPermission } = require("../middleware/auth
 const { getUserBranchIds } = require("../utils/branchScope");
 const { logAudit } = require("../utils/auditLogger");
 const { generateTempPassword, normalizeUsername } = require("../utils/credentials");
+const { loadCommissionTiers, loadPrimaryHolders, primaryIdsOf, clashesWith, describeClashes } = require("../utils/commissionRules");
+const { pickPrimaries } = require("../utils/userBranches");
 
 const router = express.Router();
 
 /**
- * The primary branch is where the user physically works. It must be one of
- * their assigned branches. With none chosen it stays the current primary
- * while that is still assigned, so a save that does not mention it (an older
- * app, a rename) never moves it; otherwise it falls back to the first branch.
- * Returns { id } or { error }.
+ * Each branch can have only one primary person whose role earns commission.
+ * Returns an error message when this person would share one, else null.
  */
-function pickPrimaryBranch(requested, assignedIds, currentId = null) {
-  if (requested == null || String(requested).trim() === "") {
-    if (currentId != null && assignedIds.includes(currentId)) return { id: currentId };
-    return { id: assignedIds[0] ?? null };
-  }
-  const id = parseInt(requested, 10);
-  if (Number.isNaN(id) || !assignedIds.includes(id)) {
-    return { error: "The primary branch must be one of the user's assigned branches" };
-  }
-  return { id };
+async function primaryClashError({ userId = null, role, isActive, primaryIds }) {
+  if (!isActive || !primaryIds.length) return null;
+  const { earns } = await loadCommissionTiers(prisma);
+  if (!earns(role)) return null;
+  const others = (await loadPrimaryHolders(prisma)).filter((h) => h.id !== userId && earns(h.role));
+  const clashes = clashesWith(primaryIds, others);
+  if (!clashes.length) return null;
+  const branches = await prisma.branch.findMany({ where: { id: { in: clashes.map((c) => c.branchId) } }, select: { id: true, name: true } });
+  const names = Object.fromEntries(branches.map((b) => [b.id, b.name.trim()]));
+  return `Each branch can have only one primary person on commission. Already primary: ${describeClashes(clashes, names)}`;
 }
 
 /**
@@ -74,15 +73,16 @@ router.get("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission
         branchId: true,
         isSuperPrimary: true,
         branches: { select: { id: true, name: true } },
+        primaryBranches: { select: { id: true } },
       },
       orderBy: { createdAt: "desc" },
     });
 
-    const enriched = users.map((u) => {
-      // Primary branch first.
-      const bIds = (u.branches || []).map((b) => b.id).filter((id) => id !== u.branchId);
-      if (u.branchId != null) bIds.unshift(u.branchId);
-      return { ...u, branchIds: bIds };
+    const enriched = users.map(({ primaryBranches, ...u }) => {
+      // Primary branches first, the main one leading.
+      const primaryBranchIds = primaryIdsOf({ branchId: u.branchId, primaryBranches });
+      const bIds = (u.branches || []).map((b) => b.id).filter((id) => !primaryBranchIds.includes(id));
+      return { ...u, primaryBranchIds, branchIds: [...primaryBranchIds, ...bIds] };
     });
 
     res.json(enriched);
@@ -92,9 +92,26 @@ router.get("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission
   }
 });
 
+// Who holds each branch as primary for commission, so the user form can show
+// which branches are taken before saving.
+router.get("/commission-primaries", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.view"), async (req, res) => {
+  try {
+    const [{ earns, earningRoles }, holders] = await Promise.all([loadCommissionTiers(prisma), loadPrimaryHolders(prisma)]);
+    res.json({
+      earningRoles,
+      holders: holders
+        .filter((h) => earns(h.role))
+        .map((h) => ({ userId: h.id, fullName: h.fullName, branchIds: h.primaryIds })),
+    });
+  } catch (err) {
+    console.error("[users.commissionPrimaries]", err);
+    res.status(500).json({ error: "Could not load primary branches" });
+  }
+});
+
 // Create user - supports multi-branch assignment
 router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.create"), async (req, res) => {
-  const { fullName, role, branchId, branchIds, primaryBranchId } = req.body;
+  const { fullName, role, branchId, branchIds, primaryBranchId, primaryBranchIds } = req.body;
   const username = normalizeUsername(req.body.username);
 
   if (!username || !fullName) {
@@ -137,9 +154,16 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
     // New users get a one-time code and must pick their own password on first login.
     const tempPassword = generateTempPassword();
     const hashed = await bcrypt.hash(tempPassword, 10);
-    const primary = pickPrimaryBranch(primaryBranchId, targetBranchIds);
-    if (primary.error) return res.status(400).json({ error: primary.error });
-    const primaryId = primary.id;
+    const primary = pickPrimaries({
+      requested: primaryBranchIds,
+      mainRequested: primaryBranchId,
+      assignedIds: targetBranchIds,
+      isAdmin: req.user.role === "ADMIN",
+    });
+    if (primary.error) return res.status(primary.status || 400).json({ error: primary.error });
+    const primaryId = primary.mainId;
+    const clash = await primaryClashError({ role: role || "CASHIER", isActive: true, primaryIds: primary.primaryIds });
+    if (clash) return res.status(400).json({ error: clash });
     const superPrimary = pickSuperPrimary(req);
     if (superPrimary.error) return res.status(403).json({ error: superPrimary.error });
 
@@ -153,6 +177,7 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
         branchId: primaryId,
         isSuperPrimary: superPrimary.value ?? false,
         branches: targetBranchIds.length > 0 ? { connect: targetBranchIds.map((id) => ({ id })) } : undefined,
+        primaryBranches: primary.primaryIds.length ? { connect: primary.primaryIds.map((id) => ({ id })) } : undefined,
       },
       select: {
         id: true,
@@ -175,6 +200,7 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
         role: user.role,
         branchIds: targetBranchIds,
         primaryBranchId: primaryId,
+        primaryBranchIds: primary.primaryIds,
         isSuperPrimary: user.isSuperPrimary,
       },
       branchId: primaryId,
@@ -192,13 +218,13 @@ router.post("/", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermissio
 
 // Update user
 router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("users.edit"), async (req, res) => {
-  const { fullName, role, password, isActive, branchId, branchIds, primaryBranchId, resetPassword } = req.body;
+  const { fullName, role, password, isActive, branchId, branchIds, primaryBranchId, primaryBranchIds, resetPassword } = req.body;
   const id = parseInt(req.params.id, 10);
 
   try {
     const existing = await prisma.user.findUnique({
       where: { id },
-      include: { branches: { select: { id: true } } },
+      include: { branches: { select: { id: true } }, primaryBranches: { select: { id: true } } },
     });
     if (!existing) return res.status(404).json({ error: "User not found" });
 
@@ -245,32 +271,40 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
       data.mustChangePassword = true;
     }
 
-    if (branchIds !== undefined) {
-      const cleanIds = Array.isArray(branchIds)
-        ? branchIds.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n))
-        : [];
-      const primary = pickPrimaryBranch(primaryBranchId, cleanIds, existing.branchId);
-      if (primary.error) return res.status(400).json({ error: primary.error });
-      data.branchId = primary.id;
-      data.branches = {
-        set: cleanIds.map((id) => ({ id })),
-      };
-    } else if (primaryBranchId !== undefined) {
-      // Change only which assigned branch is primary.
-      const assigned = (existing.branches || []).map((b) => b.id);
-      if (existing.branchId != null && !assigned.includes(existing.branchId)) assigned.push(existing.branchId);
-      const primary = pickPrimaryBranch(primaryBranchId, assigned);
-      if (primary.error) return res.status(400).json({ error: primary.error });
-      data.branchId = primary.id;
+    let primaryIds = primaryIdsOf(existing);
+    const isAdmin = req.user.role === "ADMIN";
+    if (branchIds !== undefined || primaryBranchIds !== undefined || primaryBranchId !== undefined) {
+      let assigned;
+      if (branchIds !== undefined) {
+        assigned = Array.isArray(branchIds)
+          ? branchIds.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n))
+          : [];
+        data.branches = { set: assigned.map((id) => ({ id })) };
+      } else {
+        // Change only which assigned branches are primary.
+        assigned = (existing.branches || []).map((b) => b.id);
+        if (existing.branchId != null && !assigned.includes(existing.branchId)) assigned.push(existing.branchId);
+      }
+      const primary = pickPrimaries({ requested: primaryBranchIds, mainRequested: primaryBranchId, assignedIds: assigned, existing, isAdmin });
+      if (primary.error) return res.status(primary.status || 400).json({ error: primary.error });
+      data.branchId = primary.mainId;
+      primaryIds = primary.primaryIds;
+      data.primaryBranches = { set: primaryIds.map((bid) => ({ id: bid })) };
     } else if (branchId !== undefined) {
       const b = branchId ? parseInt(branchId, 10) : null;
       data.branchId = b;
-      if (b) {
-        data.branches = { set: [{ id: b }] };
-      } else {
-        data.branches = { set: [] };
-      }
+      data.branches = { set: b ? [{ id: b }] : [] };
+      primaryIds = b ? [b] : [];
+      data.primaryBranches = { set: primaryIds.map((bid) => ({ id: bid })) };
     }
+
+    const clash = await primaryClashError({
+      userId: id,
+      role: data.role ?? existing.role,
+      isActive: data.isActive ?? existing.isActive,
+      primaryIds,
+    });
+    if (clash) return res.status(400).json({ error: clash });
 
     const user = await prisma.user.update({
       where: { id },
@@ -297,6 +331,7 @@ router.put("/:id", authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermiss
         role: user.role,
         isActive: user.isActive,
         branchId: user.branchId,
+        primaryBranchIds: primaryIds,
         isSuperPrimary: user.isSuperPrimary,
         passwordReset: !!data.password,
       },

@@ -892,6 +892,7 @@ body {
   margin-bottom: 18px;
   font-size: 13.5px;
 }
+.cm-note--warn { border-color: var(--warning); background: var(--warning-light); }
 @media (max-width: 640px) {
   .cm-blocks { grid-template-columns: 1fr; gap: 10px; }
 }

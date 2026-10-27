@@ -24,6 +24,8 @@ model Branch {
 
   users           User[]            @relation("UserPrimaryBranch")
   assignedUsers   User[]            @relation("UserBranches")
+  /// People this branch is a primary branch for. Its commission goes to the one whose role earns it.
+  primaryUsers    User[]            @relation("UserPrimaryBranches")
   sales           Sale[]
   expenses        Expense[]
   branchInventory BranchInventory[]
@@ -224,6 +226,9 @@ model User {
 
   branch        Branch?         @relation("UserPrimaryBranch", fields: [branchId], references: [id])
   branches      Branch[]        @relation("UserBranches")
+  /// Every primary branch, `branch` (the main one) included. Commission comes
+  /// from these; transfers and the till only use the main one.
+  primaryBranches Branch[]      @relation("UserPrimaryBranches")
   sales         Sale[]
   stockTransfers StockTransfer[]
   receivedTransfers StockTransfer[] @relation("TransferReceivedBy")

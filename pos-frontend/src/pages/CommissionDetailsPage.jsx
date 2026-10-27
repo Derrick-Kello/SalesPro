@@ -1,5 +1,6 @@
-// One person's commission for a month, branch by branch. Each branch the person
-// sells in is on its own tier, so the page lays the branches out side by side.
+// One person's commission for a month, branch by branch. A person earns on
+// their primary branches: every sale there counts, whoever made it, and each
+// branch is on its own tier, so the page lays those branches out side by side.
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
@@ -49,6 +50,35 @@ function TierLadder({ tiers, branches, short }) {
               <td>{t.range}</td>
               <td style={{ textAlign: 'right', fontWeight: 600 }}>{t.rate}%</td>
               <td><Chips list={branches.filter((b) => b.tierIndex === i)} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/** Their own sales in branches that are not theirs; that commission goes to the branch's primary person. */
+function Elsewhere({ rows, fmt }) {
+  return (
+    <div className="table-container">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>Branch</th>
+            <th style={{ textAlign: 'right' }}>They sold</th>
+            <th>Commission goes to</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={seriesKey(r.branchId)}>
+              <td style={{ fontWeight: 600 }}>{r.branchName || 'No branch'}</td>
+              <td style={{ textAlign: 'right' }}>
+                {fmt(r.sales)}
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{r.transactions} {r.transactions === 1 ? 'sale' : 'sales'}</div>
+              </td>
+              <td>{r.goesTo || <span style={{ color: 'var(--text-light)' }}>No one: no primary person on commission</span>}</td>
             </tr>
           ))}
         </tbody>
@@ -114,6 +144,7 @@ export default function CommissionDetailsPage() {
 
   const branches = data?.branches || []
   const soldIn = branches.filter((b) => b.sales > 0)
+  const elsewhere = data?.elsewhere || []
   const daily = (data?.daily || []).map((d) => ({ ...d, label: String(Number(d.day.slice(8))) }))
 
   return (
@@ -156,20 +187,21 @@ export default function CommissionDetailsPage() {
             <div className="bd-stats"><ReportStats
               items={[
                 { label: 'Commission', value: fmt(data.totals.earned), color: data.totals.earned > 0 ? 'var(--success)' : undefined, sub: branches.length > 1 ? 'Each branch on its own tier' : null },
-                { label: 'Sales', value: fmt(data.totals.sales), sub: `${data.totals.transactions} ${data.totals.transactions === 1 ? 'sale' : 'sales'}` },
-                { label: 'Branches sold in', value: data.totals.branchesSold, sub: `${branches.length} listed` },
+                { label: 'Primary branch sales', value: fmt(data.totals.sales), sub: `${data.totals.transactions} ${data.totals.transactions === 1 ? 'sale' : 'sales'} · they made ${short(data.totals.ownSales)}` },
+                { label: 'Primary branches', value: branches.length, sub: branches.length ? branches.map((b) => b.branchName).join(', ') : 'None set' },
+                ...(data.totals.elsewhere > 0 ? [{ label: 'Sold in other branches', value: fmt(data.totals.elsewhere), sub: 'Commission goes to those branches' }] : []),
               ]}
             /></div>
 
             <div className="overview-panel-head" style={{ margin: '4px 0 10px' }}>
-              <h3 style={{ margin: 0 }}>By branch</h3>
+              <h3 style={{ margin: 0 }}>Primary branches</h3>
             </div>
             {branches.length
               ? <BranchCommissionBlocks branches={branches} fmt={fmt} short={short} detailed />
-              : <p style={{ color: 'var(--text-muted)' }}>No branch assigned and no sales this month.</p>}
+              : <p style={{ color: 'var(--text-muted)' }}>No primary branch, so no commission. An admin can set one in Users.</p>}
 
             <div className="card overview-panel" style={{ margin: '20px 0' }}>
-              <div className="overview-panel-head"><h3>Daily sales by branch</h3></div>
+              <div className="overview-panel-head"><h3>Daily sales in their primary branches</h3></div>
               {soldIn.length ? (
                 <ResponsiveContainer width="100%" height={compact ? 200 : 260}>
                   <BarChart data={daily} margin={{ top: 4, right: 8, left: -6, bottom: 0 }}>
@@ -191,6 +223,16 @@ export default function CommissionDetailsPage() {
               ) : <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>No sales this month.</p>}
             </div>
 
+            {elsewhere.length > 0 && (
+              <div className="card overview-panel" style={{ marginBottom: 20 }}>
+                <div className="overview-panel-head"><h3>Their sales in other branches</h3></div>
+                <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: '0 0 10px' }}>
+                  These count for the branch's primary person, not for {data.person.name}.
+                </p>
+                <Elsewhere rows={elsewhere} fmt={fmt} />
+              </div>
+            )}
+
             <div className="overview-charts">
               {data.tiers.length > 0 && (
                 <div className="card overview-panel">
@@ -205,7 +247,7 @@ export default function CommissionDetailsPage() {
                 <div className="overview-panel-head"><h3>Last {data.history.length} months</h3></div>
                 <History history={data.history} fmt={fmt} short={short} />
                 <p style={{ fontSize: 12, color: 'var(--text-light)', margin: '8px 0 0' }}>
-                  Past months are worked out on today's tiers.
+                  Past months are worked out on today's tiers and primary branches.
                 </p>
               </div>
             </div>

@@ -13,11 +13,18 @@ import { bulkDeleteLoop } from '../../utils/bulkDelete'
 import { useAlert } from '../../context/AlertContext'
 import TempPasswordNotice from '../TempPasswordNotice'
 
-const EMPTY = { fullName: '', username: '', role: 'CASHIER', branchId: '', branchIds: [], isSuperPrimary: false }
+const EMPTY = { fullName: '', username: '', role: 'CASHIER', branchId: '', branchIds: [], primaryBranchIds: [], isSuperPrimary: false }
 
-/** Assigned branches with the primary one first. */
+/** Assigned branches with the primary ones first, the main one leading. */
 function branchesPrimaryFirst(u) {
   const ids = u.branchIds && u.branchIds.length > 0 ? u.branchIds : (u.branchId ? [u.branchId] : [])
+  const primaries = primariesOf(u)
+  return [...primaries, ...ids.filter((id) => !primaries.includes(id))]
+}
+
+/** A user's primary branches, the main one first. */
+function primariesOf(u) {
+  const ids = u.primaryBranchIds || []
   return u.branchId ? [u.branchId, ...ids.filter((id) => id !== u.branchId)] : ids
 }
 
@@ -50,6 +57,8 @@ export default function Users() {
   const [saving, saveError, runSave, setSaveError] = useAsync()
   const [issued, setIssued]             = useState(null) // { fullName, username, tempPassword }
   const [resetting, setResetting]       = useState(false)
+  // Who holds each branch as primary for commission: { earningRoles, holders }.
+  const [commissionPrimaries, setCommissionPrimaries] = useState({ earningRoles: [], holders: [] })
 
   // Branch Manager cannot create or assign ADMIN accounts
   const availableBuiltInRoles = isBranchManager
@@ -79,14 +88,16 @@ export default function Users() {
   async function load(silent) {
     if (!silent) setTableLoading(true)
     try {
-      const [u, b, rolesData] = await Promise.all([
+      const [u, b, rolesData, primaries] = await Promise.all([
         api.get('/users'),
         api.get('/branches'),
         api.get('/settings/roles').catch(() => ({ customRoles: {} })),
+        api.get('/users/commission-primaries').catch(() => ({ earningRoles: [], holders: [] })),
       ])
       setUsers(u)
       setBranches(b)
       setCustomRoles(rolesData.customRoles || {})
+      setCommissionPrimaries(primaries)
     } catch {} finally {
       if (!silent) setTableLoading(false)
     }
@@ -99,6 +110,7 @@ export default function Users() {
     setForm({
       ...EMPTY,
       branchIds: assignableBranches.length === 1 ? [assignableBranches[0].id] : [],
+      primaryBranchIds: [],
     })
     setEditId(null)
     setSaveError('')
@@ -113,6 +125,7 @@ export default function Users() {
       role: u.role,
       branchId: u.branchId ? String(u.branchId) : '',
       branchIds: uBranchIds,
+      primaryBranchIds: primariesOf(u),
       isSuperPrimary: !!u.isSuperPrimary,
     })
     setEditId(u.id)
@@ -120,20 +133,46 @@ export default function Users() {
     setModal(true)
   }
 
+  /**
+   * The person on commission who already holds `branchId` as primary, when the
+   * role in the form earns commission too. Each branch can have only one.
+   */
+  function takenBy(branchId, role = form.role) {
+    if (!commissionPrimaries.earningRoles.includes(role)) return null
+    return commissionPrimaries.holders.find((h) => h.userId !== editId && h.branchIds.includes(branchId)) || null
+  }
+
+  /** Primaries with the main one first; the main one falls back to the first left. */
+  function withPrimaries(prev, primaryBranchIds, main = prev.branchId) {
+    const keep = main && primaryBranchIds.includes(parseInt(main, 10))
+    return { ...prev, primaryBranchIds, branchId: keep ? String(main) : (primaryBranchIds[0] ? String(primaryBranchIds[0]) : '') }
+  }
+
   function toggleBranchSelection(branchId) {
     const id = parseInt(branchId, 10)
     setForm((prev) => {
       const current = prev.branchIds || []
-      const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id]
-      // Keep the chosen primary while it is still assigned; otherwise fall back to the first one.
-      const keep = prev.branchId && next.includes(parseInt(prev.branchId, 10))
-      return {
-        ...prev,
-        branchIds: next,
-        branchId: keep ? prev.branchId : (next[0] ? String(next[0]) : ''),
-      }
+      const ticking = !current.includes(id)
+      const next = ticking ? [...current, id] : current.filter((x) => x !== id)
+      let primaries = (prev.primaryBranchIds || []).filter((x) => next.includes(x))
+      // The first branch ticked becomes primary, unless someone on commission holds it.
+      if (ticking && primaries.length === 0 && !takenBy(id, prev.role)) primaries = [id]
+      return withPrimaries({ ...prev, branchIds: next }, primaries)
     })
   }
+
+  function togglePrimary(id) {
+    setForm((prev) => {
+      const current = prev.primaryBranchIds || []
+      const on = current.includes(id)
+      // Only an admin can give someone more than one primary branch.
+      const next = on ? current.filter((x) => x !== id) : isAdmin ? [...current, id] : [id]
+      return withPrimaries(prev, next)
+    })
+  }
+
+  // Someone an admin gave several primaries keeps them unless an admin changes it.
+  const primariesLocked = !isAdmin && (form.primaryBranchIds || []).length > 1
 
   async function save() {
     if (!form.fullName || !form.username) {
@@ -146,13 +185,14 @@ export default function Users() {
     }
 
     await runSave(async () => {
-      const primaryBranchId = form.branchId ? parseInt(form.branchId, 10) : (form.branchIds[0] || null)
+      const primaryBranchId = form.branchId ? parseInt(form.branchId, 10) : (form.primaryBranchIds[0] || null)
       const payload = {
         fullName: form.fullName,
         role: form.role,
         branchIds: form.branchIds,
         branchId: primaryBranchId,
         primaryBranchId,
+        primaryBranchIds: form.primaryBranchIds,
       }
       // Only an admin can grant or remove super primary.
       if (isAdmin) payload.isSuperPrimary = form.isSuperPrimary
@@ -294,15 +334,19 @@ export default function Users() {
                     {userBranchesList.length > 0 ? (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                         {userBranchesList.map((bId) => {
-                          const primary = bId === u.branchId
+                          const primaries = primariesOf(u)
+                          const primary = primaries.includes(bId)
+                          const main = primaries.length > 1 && bId === u.branchId
                           return (
                             <span
                               key={bId}
                               className={`badge ${primary ? 'badge-purple' : 'badge-info'}`}
-                              title={primary ? 'Primary branch: where this user physically works' : undefined}
+                              title={main
+                                ? 'Main primary branch: commission, and where transfers wait for this user'
+                                : primary ? 'Primary branch: this user earns commission on its sales' : undefined}
                               style={{ fontSize: 11, padding: '2px 7px', fontWeight: primary ? 700 : 500, whiteSpace: 'nowrap' }}
                             >
-                              {getBranchName(bId)}{primary && userBranchesList.length > 1 ? ' · Primary' : ''}
+                              {getBranchName(bId)}{main ? ' · Main' : primary && userBranchesList.length > 1 ? ' · Primary' : ''}
                             </span>
                           )
                         })}
@@ -414,8 +458,9 @@ export default function Users() {
               Branch Assignment (Multiple Supported)
             </label>
             <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 8px', lineHeight: 1.4 }}>
-              Tick every branch this user can access, then mark the one they physically work at as primary.
-              Transfers into their primary branch can wait for them to confirm what arrived.
+              Tick every branch this user can access, then mark their primary {isAdmin ? 'branches' : 'branch'}.
+              Commission comes from every sale in a primary branch, whoever made it, and each branch can have only one
+              primary person on commission.{isAdmin && ' With several primaries, the main one is where transfers wait for them to confirm what arrived.'}
             </p>
 
             {assignableBranches.length === 0 ? (
@@ -425,18 +470,21 @@ export default function Users() {
             ) : (
               <div style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
                 gap: 8,
                 padding: 10,
                 borderRadius: 8,
                 border: '1px solid var(--border)',
                 background: 'var(--surface)',
-                maxHeight: 180,
+                maxHeight: 240,
                 overflowY: 'auto',
               }}>
                 {assignableBranches.map((b) => {
                   const isChecked = (form.branchIds || []).includes(b.id)
-                  const isPrimary = isChecked && String(b.id) === String(form.branchId)
+                  const primaries = form.primaryBranchIds || []
+                  const isPrimary = isChecked && primaries.includes(b.id)
+                  const isMain = isPrimary && primaries.length > 1 && String(b.id) === String(form.branchId)
+                  const holder = isChecked && !isPrimary ? takenBy(b.id) : null
                   return (
                     <label
                       key={b.id}
@@ -461,15 +509,34 @@ export default function Users() {
                         style={{ cursor: 'pointer', width: 'auto', flexShrink: 0 }}
                       />
                       <span style={{ flex: 1, textAlign: 'left' }}>{b.name}</span>
-                      {isChecked && (form.branchIds || []).length > 1 && (
+                      {holder && (
+                        <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-muted)' }} title={`${holder.fullName} already has ${b.name} as primary for commission`}>
+                          Primary: {holder.fullName}
+                        </span>
+                      )}
+                      {isChecked && !holder && (
                         <button
                           type="button"
                           className={`filter-btn${isPrimary ? ' active' : ''}`}
                           style={{ padding: '2px 8px', fontSize: 11 }}
                           aria-pressed={isPrimary}
-                          onClick={(e) => { e.preventDefault(); setForm((f) => ({ ...f, branchId: String(b.id) })) }}
+                          disabled={primariesLocked}
+                          title={primariesLocked ? 'Only an admin can change someone with more than one primary branch' : undefined}
+                          onClick={(e) => { e.preventDefault(); togglePrimary(b.id) }}
                         >
                           {isPrimary ? 'Primary' : 'Make primary'}
+                        </button>
+                      )}
+                      {isAdmin && isPrimary && primaries.length > 1 && (
+                        <button
+                          type="button"
+                          className={`filter-btn${isMain ? ' active' : ''}`}
+                          style={{ padding: '2px 8px', fontSize: 11 }}
+                          aria-pressed={isMain}
+                          title="Main primary: where transfers wait for this user and the till opens"
+                          onClick={(e) => { e.preventDefault(); setForm((f) => ({ ...f, branchId: String(b.id) })) }}
+                        >
+                          {isMain ? 'Main' : 'Set main'}
                         </button>
                       )}
                     </label>

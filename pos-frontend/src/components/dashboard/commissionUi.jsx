@@ -53,25 +53,25 @@ export function nextTierText(c, short) {
 }
 
 /**
- * One branch's commission for a person: what it earned, its tier and the way
- * to the next one. `detailed` adds the branch's own sales target and the
- * person's share of the branch's sales.
+ * One primary branch's commission for a person: what it earned, its tier and
+ * the way to the next one. Every sale in the branch counts, whoever made it.
+ * `detailed` adds the branch's sales target and who made its sales.
  */
-function BranchCommissionBlock({ b, fmt, short, detailed }) {
+function BranchCommissionBlock({ b, fmt, short, detailed, showMain }) {
   const color = b.topTier ? 'var(--success)' : progressColor(b.tiers?.length ? b.progress : null)
   return (
     <div className="card bd-tile cm-block">
       <div className="bd-tile-head">
         <span className="bd-tile-label" title={b.branchName || 'No branch'}>
           {b.branchName || 'No branch'}
-          {b.isPrimary && <span className="cm-tag">Primary</span>}
+          {showMain && b.isMain && <span className="cm-tag">Main</span>}
         </span>
         <span className="bd-tile-aside">{b.qualified ? `${b.rate}% tier` : b.tiers?.length ? `Starts at ${short(b.target)}` : ''}</span>
       </div>
       <div className="bd-tile-value" style={b.qualified ? { color: 'var(--success)' } : undefined}>{fmt(b.earned)}</div>
       <div className="bd-tile-sub">
-        Sold {short(b.sales)} · {b.transactions} {b.transactions === 1 ? 'sale' : 'sales'}
-        {detailed && b.transactions > 0 && <> · {short(b.avgSale)} average</>}
+        Branch sold {short(b.sales)} · {b.transactions} {b.transactions === 1 ? 'sale' : 'sales'}
+        {!detailed && b.ownSales > 0 && <> · own {short(b.ownSales)}</>}
       </div>
       <ProgressBar value={b.tiers?.length ? b.progress : 0} color={color} />
       <div className="bd-tile-hint">{nextTierText(b, short)}</div>
@@ -79,11 +79,17 @@ function BranchCommissionBlock({ b, fmt, short, detailed }) {
         <div className="cm-block-foot">
           <div>
             <span>Branch sales target</span>
-            <strong>{b.branchSalesTarget > 0 ? short(b.branchSalesTarget) : 'Not set'}</strong>
+            <strong>
+              {b.branchSalesTarget > 0 ? `${short(b.branchSalesTarget)} · ${num(b.targetProgress).toFixed(0)}% there` : 'Not set'}
+            </strong>
           </div>
           <div>
-            <span>Their share of branch sales</span>
-            <strong>{b.shareOfBranch == null ? '—' : `${num(b.shareOfBranch).toFixed(1)}% of ${short(b.branchSales)}`}</strong>
+            <span>Sold by them</span>
+            <strong>{short(b.ownSales)}{b.ownShare != null && ` · ${num(b.ownShare).toFixed(0)}%`}</strong>
+          </div>
+          <div>
+            <span>Sold by others</span>
+            <strong>{short(b.othersSales)}</strong>
           </div>
         </div>
       )}
@@ -91,12 +97,12 @@ function BranchCommissionBlock({ b, fmt, short, detailed }) {
   )
 }
 
-/** A person's branches side by side, each on its own tier. */
+/** A person's primary branches side by side, each on its own tier. */
 export function BranchCommissionBlocks({ branches, fmt, short, detailed = false }) {
   return (
     <div className="cm-blocks">
       {branches.map((b) => (
-        <BranchCommissionBlock key={b.branchId ?? 'none'} b={b} fmt={fmt} short={short} detailed={detailed} />
+        <BranchCommissionBlock key={b.branchId ?? 'none'} b={b} fmt={fmt} short={short} detailed={detailed} showMain={branches.length > 1} />
       ))}
     </div>
   )

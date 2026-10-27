@@ -198,12 +198,29 @@ function commissionByBranch({ salesRows = [], tiers, branchIds = [] }) {
   }));
 }
 
+/**
+ * A person's commission from their primary branches. Each branch's full sales
+ * count, whoever made them, on that branch's own tier.
+ * `branchSales`: { branchId: { sales, transactions } }.
+ */
+function commissionForPrimaries({ primaryIds, branchSales, tiers }) {
+  return commissionByBranch({
+    salesRows: primaryIds.map((branchId) => ({
+      branchId,
+      sales: branchSales[branchId]?.sales,
+      transactions: branchSales[branchId]?.transactions,
+    })),
+    tiers,
+  });
+}
+
 module.exports = {
   monthCalendar,
   summarizeBranch,
   sumSummaries,
   commissionFor,
   commissionByBranch,
+  commissionForPrimaries,
   tiersOf,
   usesDefaultTiers,
   normalizeTiers,

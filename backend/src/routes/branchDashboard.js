@@ -11,12 +11,19 @@ const {
   monthCalendar,
   summarizeBranch,
   sumSummaries,
-  commissionByBranch,
-  tiersOf,
-  usesDefaultTiers,
+  commissionForPrimaries,
   normalizeTiers,
   DEFAULT_COMMISSION_TIERS,
 } = require("../utils/branchBudget");
+const {
+  DEFAULT_ROLE,
+  commissionTiersFrom,
+  loadCommissionTiers,
+  primaryIdsOf,
+  loadPrimaryHolders,
+  primaryClashes,
+  describeClashes,
+} = require("../utils/commissionRules");
 const { ROLE_DEFAULTS } = require("../permissions");
 
 const router = express.Router();
@@ -329,30 +336,6 @@ async function canManageCommission(user) {
   return Boolean((await effectivePermsForUser(user.id, user.role))["commissions.manage"]);
 }
 
-const DEFAULT_ROLE = "DEFAULT";
-
-/**
- * Only roles the admin ticked earn commission. A ticked role uses the default
- * tiers (saved, else built in) unless it was given its own.
- */
-async function loadCommissionTiers() {
-  const rules = await prisma.commissionRule.findMany();
-  const byRole = Object.fromEntries(rules.filter((r) => r.role !== DEFAULT_ROLE).map((r) => [r.role, r]));
-  const saved = rules.find((r) => r.role === DEFAULT_ROLE);
-  const defaults = saved ? tiersOf(saved) : DEFAULT_COMMISSION_TIERS;
-  const modeFor = (role) => {
-    const r = byRole[role];
-    if (!r) return "NONE";
-    if (usesDefaultTiers(r)) return "DEFAULT";
-    return tiersOf(r).length ? "OWN" : "NONE";
-  };
-  const tiersFor = (role) => {
-    const mode = modeFor(role);
-    return mode === "DEFAULT" ? defaults : mode === "OWN" ? tiersOf(byRole[role]) : [];
-  };
-  return { defaults, modeFor, tiersFor };
-}
-
 /** Branch names by id, trimmed. */
 async function branchNames() {
   const rows = await prisma.branch.findMany({ select: { id: true, name: true } });
@@ -362,73 +345,80 @@ async function branchNames() {
 /** Adds `branchName` to rows keyed by `branchId`. */
 const withBranchNames = (rows, names) => rows.map((r) => ({ ...r, branchName: names[r.branchId] ?? null }));
 
-/** The branches a person is assigned to, primary first. */
-function assignedBranchIds(user) {
-  return [...new Set([user?.branchId, ...(user?.branches || []).map((b) => b.id)].filter((id) => id != null))];
-}
-
 const num = (n) => Number(n) || 0;
 const sumOf = (rows, key) => roundMoney(rows.reduce((s, r) => s + num(r[key]), 0));
 
+/**
+ * Each person's commission from their primary branches, as
+ * { userId: { sales, transactions, earned, ownSales, branches } }. `branchSales`
+ * holds every sale per branch; each branch also notes what the person sold
+ * there themselves.
+ */
+async function commissionForPeople({ people, month, branchSales, tiersFor, branchName }) {
+  const own = await salesByUserBranch(month, people.map((p) => p.id));
+  const out = {};
+  for (const p of people) {
+    const mine = Object.fromEntries((own[p.id] || []).map((r) => [r.branchId, r.sales]));
+    const branches = withBranchNames(commissionForPrimaries({ primaryIds: p.primaryIds, branchSales, tiers: tiersFor(p.role) }), branchName)
+      .map((b) => ({ ...b, ownSales: roundMoney(num(mine[b.branchId])), isMain: b.branchId === p.primaryIds[0] }))
+      .sort((a, b) => b.sales - a.sales);
+    out[p.id] = {
+      sales: sumOf(branches, "sales"),
+      transactions: sumOf(branches, "transactions"),
+      earned: sumOf(branches, "earned"),
+      ownSales: sumOf(branches, "ownSales"),
+      branches,
+    };
+  }
+  return out;
+}
+
 // The signed-in person's commission for the month, and everyone's for those who manage it.
-// Commission is worked out per branch: a person selling in two branches gets
-// one entry for each, every one on its own tier. `team` has one row per person
-// with their branches listed under it.
+// A person earns on their primary branches: every sale made in one counts,
+// whoever made it, and each branch is on its own tier. `team` has one row per
+// person on commission with their branches listed under it.
 router.get("/commission", checkPermission("branch_dashboard.view"), async (req, res) => {
   try {
     const month = monthOf(req.query.month);
-    const [{ tiersFor }, branchName] = await Promise.all([loadCommissionTiers(), branchNames()]);
-    const named = (rows) => withBranchNames(rows, branchName);
+    const [{ tiersFor, earns }, branchName, holders, manager] = await Promise.all([
+      loadCommissionTiers(prisma),
+      branchNames(),
+      loadPrimaryHolders(prisma),
+      canManageCommission(req.user),
+    ]);
+    const earners = holders.filter((h) => earns(h.role));
+    const people = manager ? earners : earners.filter((h) => h.id === req.user.id);
+    const branchIds = manager
+      ? Object.keys(branchName).map(Number)
+      : [...new Set(people.flatMap((p) => p.primaryIds))];
+    const branchSales = branchIds.length ? await salesByBranch(branchIds, month) : {};
+    const results = await commissionForPeople({ people, month, branchSales, tiersFor, branchName });
 
-    const myTiers = tiersFor(req.user.role);
-    let me = null;
-    if (myTiers.length) {
-      const [mySales, mine] = await Promise.all([
-        salesByUserBranch(month, [req.user.id]),
-        prisma.user.findUnique({ where: { id: req.user.id }, select: { branchId: true, branches: { select: { id: true } } } }),
-      ]);
-      const assigned = assignedBranchIds(mine);
-      const salesRows = mySales[req.user.id] || [];
-      const branches = named(commissionByBranch({
-        salesRows,
-        tiers: myTiers,
-        // Someone with no branch and no sales still sees where they stand.
-        branchIds: assigned.length || salesRows.length ? assigned : [null],
-      })).sort((a, b) => b.sales - a.sales);
-      me = { role: req.user.role, sales: sumOf(branches, "sales"), earned: sumOf(branches, "earned"), branches };
-    }
+    const mine = earners.find((h) => h.id === req.user.id);
+    const me = mine ? { role: mine.role, ...results[mine.id] } : null;
 
     let team = null;
-    if (await canManageCommission(req.user)) {
-      const sales = await salesByUserBranch(month);
-      const sellerIds = Object.keys(sales).map(Number);
-      const users = await prisma.user.findMany({
-        where: { OR: [{ isActive: true }, { id: { in: sellerIds } }] },
-        select: { id: true, fullName: true, role: true, branchId: true },
-      });
-      team = users
-        .flatMap((u) => {
-          const tiers = tiersFor(u.role);
-          const salesRows = sales[u.id] || [];
-          // Leave out people with no commission who sold nothing this month.
-          if (!tiers.length && !salesRows.length) return [];
-          const branches = named(commissionByBranch({ salesRows, tiers, branchIds: salesRows.length ? [] : [u.branchId] }))
-            .sort((a, b) => b.sales - a.sales);
-          return [{
-            userId: u.id,
-            name: u.fullName,
-            role: u.role,
-            hasRule: tiers.length > 0,
-            sales: sumOf(branches, "sales"),
-            transactions: sumOf(branches, "transactions"),
-            earned: sumOf(branches, "earned"),
-            branches,
-          }];
-        })
+    let unowned = null;
+    let clashes = null;
+    if (manager) {
+      team = earners
+        .map((p) => ({ userId: p.id, name: p.fullName, role: p.role, hasRule: true, ...results[p.id] }))
+        .sort((a, b) => b.sales - a.sales || a.name.localeCompare(b.name));
+      // Sales in branches nobody on commission holds as primary earn no one anything.
+      const owned = new Set(earners.flatMap((p) => p.primaryIds));
+      unowned = Object.values(branchSales)
+        .filter((r) => r.branchId != null && !owned.has(r.branchId) && r.sales > 0)
+        .map((r) => ({ branchId: r.branchId, branchName: branchName[r.branchId] ?? null, sales: roundMoney(r.sales) }))
         .sort((a, b) => b.sales - a.sales);
+      // Saving users and rules blocks these, so any left are from before the rule.
+      clashes = primaryClashes(earners).map((c) => ({
+        branchId: c.branchId,
+        branchName: branchName[c.branchId] ?? null,
+        people: c.people.map((p) => p.fullName),
+      }));
     }
 
-    res.json({ month, me, team, totalEarned: team ? sumOf(team, "earned") : null });
+    res.json({ month, me, team, totalEarned: team ? sumOf(team, "earned") : null, unowned, clashes });
   } catch (err) {
     send(res, err, "Could not load commission");
   }
@@ -436,9 +426,11 @@ router.get("/commission", checkPermission("branch_dashboard.view"), async (req, 
 
 const HISTORY_MONTHS = 6;
 
-// One person's commission for the month, branch by branch: each branch's tier,
-// its target, their share of the branch's sales, day by day sales and the last
-// few months. Open to the person themselves and to those who manage commission.
+// One person's commission for the month, branch by branch: each primary
+// branch's sales and tier, its target, how much of it they sold themselves,
+// day by day sales and the last few months. Also their own sales in branches
+// that are not theirs, whose commission goes to that branch's primary person.
+// Open to the person themselves and to those who manage commission.
 router.get("/commission/people/:userId", checkPermission("branch_dashboard.view"), async (req, res) => {
   try {
     const month = monthOf(req.query.month);
@@ -449,83 +441,88 @@ router.get("/commission/people/:userId", checkPermission("branch_dashboard.view"
     }
     const person = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, fullName: true, role: true, isActive: true, branchId: true, branches: { select: { id: true } } },
+      select: { id: true, fullName: true, role: true, isActive: true, branchId: true, primaryBranches: { select: { id: true } } },
     });
     if (!person) throw httpError(404, "Person not found");
 
     const calendar = monthCalendar(month);
+    const primaryIds = primaryIdsOf(person);
     const { start: historyStart } = monthRange(addMonths(month, 1 - HISTORY_MONTHS));
     const { start, end } = monthRange(month);
+    const branchSalesBy = (bucket, from) => prisma.$queryRawUnsafe(
+      `SELECT TO_CHAR(s."createdAt" AT TIME ZONE 'UTC', '${bucket}') AS "bucket", s."branchId" AS "branchId",
+              COUNT(*)::int AS "transactions",
+              COALESCE(SUM(s."grandTotal" - COALESCE(s.shipping, 0)), 0)::float AS "sales"
+       FROM sales s
+       WHERE ${INVOICED} AND s."createdAt" >= $1 AND s."createdAt" < $2 AND s."branchId" = ANY($3::int[])
+       GROUP BY 1, 2`,
+      from, end, primaryIds
+    );
 
-    const [{ tiersFor }, branchName, salesNow, daily, history] = await Promise.all([
-      loadCommissionTiers(),
+    const [{ tiersFor, earns }, branchName, own, holders, daily, history, budgets] = await Promise.all([
+      loadCommissionTiers(prisma),
       branchNames(),
       salesByUserBranch(month, [userId]),
-      prisma.$queryRawUnsafe(
-        `SELECT TO_CHAR(s."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS "day", s."branchId" AS "branchId",
-                COALESCE(SUM(s."grandTotal" - COALESCE(s.shipping, 0)), 0)::float AS "sales"
-         FROM sales s
-         WHERE ${INVOICED} AND s."createdAt" >= $1 AND s."createdAt" < $2 AND s."userId" = $3
-         GROUP BY 1, 2`,
-        start, end, userId
-      ),
-      prisma.$queryRawUnsafe(
-        `SELECT TO_CHAR(s."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM') AS "month", s."branchId" AS "branchId",
-                COUNT(*)::int AS "transactions",
-                COALESCE(SUM(s."grandTotal" - COALESCE(s.shipping, 0)), 0)::float AS "sales"
-         FROM sales s
-         WHERE ${INVOICED} AND s."createdAt" >= $1 AND s."createdAt" < $2 AND s."userId" = $3
-         GROUP BY 1, 2`,
-        historyStart, end, userId
-      ),
+      loadPrimaryHolders(prisma),
+      branchSalesBy("YYYY-MM-DD", start),
+      branchSalesBy("YYYY-MM", historyStart),
+      prisma.branchBudget.findMany({ where: { month, branchId: { in: primaryIds } } }),
     ]);
 
     const tiers = tiersFor(person.role);
-    const assigned = assignedBranchIds(person);
-    const salesRows = salesNow[userId] || [];
-    const branchIds = [...new Set([...assigned, ...salesRows.map((r) => r.branchId)])];
-    const realIds = branchIds.filter((id) => id != null);
-
-    const [branchTotals, budgets] = realIds.length
-      ? await Promise.all([
-        salesByBranch(realIds, month),
-        prisma.branchBudget.findMany({ where: { month, branchId: { in: realIds } } }),
-      ])
-      : [{}, []];
+    const ownRows = own[userId] || [];
+    const ownBy = Object.fromEntries(ownRows.map((r) => [r.branchId, r]));
     const targetBy = Object.fromEntries(budgets.map((b) => [b.branchId, b.salesTarget]));
+    const thisMonth = {};
+    for (const r of history) if (r.bucket === month) thisMonth[r.branchId] = r;
 
-    const branches = commissionByBranch({ salesRows, tiers, branchIds: assigned })
+    const branches = withBranchNames(commissionForPrimaries({ primaryIds, branchSales: thisMonth, tiers }), branchName)
       .map((r) => {
-        const branchSales = roundMoney(num(branchTotals[r.branchId]?.sales));
+        const ownSales = roundMoney(num(ownBy[r.branchId]?.sales));
+        const target = roundMoney(num(targetBy[r.branchId]));
         return {
           ...r,
-          branchName: branchName[r.branchId] ?? null,
-          isPrimary: r.branchId != null && r.branchId === person.branchId,
-          assigned: assigned.includes(r.branchId),
+          isMain: r.branchId === primaryIds[0],
           avgSale: r.transactions > 0 ? roundMoney(r.sales / r.transactions) : 0,
-          branchSales,
-          branchSalesTarget: roundMoney(num(targetBy[r.branchId])),
-          shareOfBranch: branchSales > 0 ? roundMoney((r.sales / branchSales) * 100) : null,
+          ownSales,
+          ownTransactions: num(ownBy[r.branchId]?.transactions),
+          othersSales: roundMoney(r.sales - ownSales),
+          ownShare: r.sales > 0 ? roundMoney((ownSales / r.sales) * 100) : null,
+          branchSalesTarget: target,
+          targetProgress: target > 0 ? roundMoney((r.sales / target) * 100) : null,
         };
       })
-      .sort((a, b) => b.sales - a.sales || Number(b.isPrimary) - Number(a.isPrimary));
+      .sort((a, b) => b.sales - a.sales || Number(b.isMain) - Number(a.isMain));
+
+    // Their own sales in other branches; that commission goes to whoever holds the branch.
+    const earners = holders.filter((h) => earns(h.role) && h.id !== userId);
+    const elsewhere = ownRows
+      .filter((r) => !primaryIds.includes(r.branchId))
+      .map((r) => ({
+        branchId: r.branchId,
+        branchName: branchName[r.branchId] ?? null,
+        sales: roundMoney(r.sales),
+        transactions: r.transactions,
+        goesTo: earners.find((h) => h.primaryIds.includes(r.branchId))?.fullName ?? null,
+      }))
+      .sort((a, b) => b.sales - a.sales);
 
     // Day by day, one key per branch so the chart can stack them.
     const byDay = {};
-    for (const r of daily) (byDay[r.day] ||= {})[r.branchId ?? "none"] = roundMoney(r.sales);
+    for (const r of daily) (byDay[r.bucket] ||= {})[r.branchId] = roundMoney(r.sales);
     const days = [];
     for (let d = 1; d <= calendar.daysInMonth; d++) {
       const day = `${month}-${String(d).padStart(2, "0")}`;
       days.push({ day, ...(byDay[day] || {}) });
     }
 
-    // Past months use today's tiers, since earlier rules are not kept.
+    // Past months use today's tiers and primary branches, since earlier ones are not kept.
     const byMonth = {};
-    for (const r of history) (byMonth[r.month] ||= []).push(r);
+    for (const r of history) (byMonth[r.bucket] ||= {})[r.branchId] = r;
     const months = [];
     for (let i = HISTORY_MONTHS - 1; i >= 0; i--) {
       const m = addMonths(month, -i);
-      const rows = withBranchNames(commissionByBranch({ salesRows: byMonth[m] || [], tiers }), branchName);
+      const rows = withBranchNames(commissionForPrimaries({ primaryIds, branchSales: byMonth[m] || {}, tiers }), branchName);
       months.push({
         month: m,
         sales: sumOf(rows, "sales"),
@@ -544,9 +541,11 @@ router.get("/commission/people/:userId", checkPermission("branch_dashboard.view"
         sales: sumOf(branches, "sales"),
         earned: sumOf(branches, "earned"),
         transactions: sumOf(branches, "transactions"),
-        branchesSold: branches.filter((b) => b.sales > 0).length,
+        ownSales: sumOf(branches, "ownSales"),
+        elsewhere: sumOf(elsewhere, "sales"),
       },
       branches,
+      elsewhere,
       daily: days,
       history: months,
     });
@@ -558,7 +557,7 @@ router.get("/commission/people/:userId", checkPermission("branch_dashboard.view"
 // The default tiers and each role: ticked for the DEFAULT tiers, its OWN tiers, or NONE.
 router.get("/commission/rules", checkPermission("commissions.manage"), async (req, res) => {
   try {
-    const [roles, { defaults, modeFor, tiersFor }] = await Promise.all([allRoles(), loadCommissionTiers()]);
+    const [roles, { defaults, modeFor, tiersFor }] = await Promise.all([allRoles(), loadCommissionTiers(prisma)]);
     res.json({
       defaultTiers: defaults,
       builtInDefault: DEFAULT_COMMISSION_TIERS,
@@ -599,13 +598,18 @@ router.put("/commission/rules", checkPermission("commissions.manage"), async (re
 
     const roles = Array.isArray(req.body.roles) ? req.body.roles : [];
     const summary = [];
+    // The rules as they will be after saving, to check no branch ends up with two earners.
+    const proposed = new Map((await prisma.commissionRule.findMany()).map((r) => [r.role, r]));
+    if (defaultTiers) proposed.set(DEFAULT_ROLE, { role: DEFAULT_ROLE, tiers: defaultTiers });
     for (const r of roles) {
       const role = String(r.role || "");
       if (!known.has(role)) throw httpError(400, `Unknown role ${role}`);
       const mode = ["DEFAULT", "OWN", "NONE"].includes(r.mode) ? r.mode : "NONE";
       if (mode === "NONE") {
         writes.push(prisma.commissionRule.deleteMany({ where: { role } }));
+        proposed.delete(role);
       } else if (mode === "DEFAULT") {
+        proposed.set(role, { role, tiers: { useDefault: true } });
         writes.push(prisma.commissionRule.upsert({
           where: { role },
           update: { target: 0, rate: 0, tiers: { useDefault: true } },
@@ -615,8 +619,15 @@ router.put("/commission/rules", checkPermission("commissions.manage"), async (re
         const tiers = clean(r.tiers);
         if (!tiers.length) throw httpError(400, `Add at least one tier for ${role}, or use the default tiers`);
         writes.push(saveRow(role, tiers));
+        proposed.set(role, { role, tiers });
       }
       summary.push({ role, mode });
+    }
+
+    const { earns } = commissionTiersFrom([...proposed.values()]);
+    const clashes = primaryClashes((await loadPrimaryHolders(prisma)).filter((h) => earns(h.role)));
+    if (clashes.length) {
+      throw httpError(400, `Each branch can have only one primary person on commission, and this would give some two: ${describeClashes(clashes, await branchNames())}. Change their primary branches in Users first.`);
     }
 
     await prisma.$transaction(writes);

@@ -90,8 +90,9 @@ function OverheadTile({ row, fmt, short }) {
 }
 
 /**
- * The signed-in person's commission in one branch: what they have earned there
- * and the way to the next tier. Each branch has its own tier.
+ * The signed-in person's commission in one of their primary branches: what
+ * they have earned there and the way to the next tier. Every sale in the
+ * branch counts, and each branch has its own tier.
  */
 function CommissionTile({ me, fmt, short, wide, branchName }) {
   const color = me.topTier ? 'var(--success)' : progressColor(me.progress)
@@ -103,7 +104,7 @@ function CommissionTile({ me, fmt, short, wide, branchName }) {
       value={fmt(me.earned)}
       valueColor={me.qualified ? 'var(--success)' : undefined}
       aside={me.qualified ? `${me.rate}% tier` : `Starts at ${short(me.target)}`}
-      sub={<>My sales {short(me.sales)}</>}
+      sub={<>Branch sales {short(me.sales)}{me.ownSales > 0 && <> · mine {short(me.ownSales)}</>}</>}
       progress={me.progress}
       barColor={color}
       hint={me.topTier
@@ -365,14 +366,15 @@ function BranchDetail({ row, detail, calendar, fmt, compact, me }) {
 }
 
 /**
- * Everyone's commission for the month, for the people who pay it out. One line
- * per person; someone selling in several branches opens into a block per
- * branch, each on its own tier.
+ * Everyone's commission for the month, for the people who pay it out. People
+ * earn on their primary branches, every sale there counting. One line per
+ * person; someone with several primary branches opens into a block per
+ * branch, each on its own tier. Notes below flag branches nobody earns on.
  */
-function TeamCommission({ team, totalEarned, fmt, month }) {
+function TeamCommission({ team, totalEarned, fmt, month, unowned = [], clashes = [] }) {
   const short = useShortMoney()
   const [open, setOpen] = useState(() => new Set())
-  if (!team.length) return null
+  if (!team.length && !unowned.length) return null
   const toggle = (id) => setOpen((o) => {
     const next = new Set(o)
     if (next.has(id)) next.delete(id)
@@ -391,7 +393,7 @@ function TeamCommission({ team, totalEarned, fmt, month }) {
           <thead>
             <tr>
               <th>Name</th>
-              <th style={{ textAlign: 'right' }}>Sales</th>
+              <th style={{ textAlign: 'right' }}>Branch sales</th>
               <th style={{ textAlign: 'right' }}>Tier</th>
               <th style={{ minWidth: 170 }}>Next tier</th>
               <th style={{ textAlign: 'right' }}>Commission</th>
@@ -427,8 +429,8 @@ function TeamCommission({ team, totalEarned, fmt, month }) {
                           {t.name}
                           <div style={{ fontSize: 12, color: 'var(--text-light)', fontWeight: 400 }}>
                             {roleLabel(t.role)}
-                            {multi ? <> · <span className="cm-count">{t.branches.length} branches</span></>
-                              : one?.branchName ? ` · ${one.branchName}` : t.sales > 0 ? ' · No branch' : ''}
+                            {multi ? <> · <span className="cm-count">{t.branches.length} primary branches</span></>
+                              : one ? ` · ${one.branchName || 'No branch'}` : ' · No primary branch'}
                           </div>
                         </div>
                       </div>
@@ -439,7 +441,7 @@ function TeamCommission({ team, totalEarned, fmt, month }) {
                         : one?.qualified ? `${one.rate}%` : '—'}
                     </td>
                     <td>
-                      {!t.hasRule ? <span style={{ color: 'var(--text-light)' }}>No commission</span>
+                      {!one ? <span style={{ color: 'var(--text-light)', fontSize: 12.5 }}>No primary branch, so no commission</span>
                         : multi ? (
                           <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
                             Earning in {earning} of {t.branches.length} branches
@@ -473,6 +475,19 @@ function TeamCommission({ team, totalEarned, fmt, month }) {
           </tbody>
         </table>
       </div>
+      {clashes.length > 0 && (
+        <div role="note" className="cm-note cm-note--warn" style={{ marginTop: 12 }}>
+          {clashes.map((c) => `${c.branchName || 'A branch'} has more than one primary person on commission (${c.people.join(', ')})`).join('. ')}.
+          {' '}Each is paid on it above. Keep one in Users.
+        </div>
+      )}
+      {unowned.length > 0 && (
+        <div role="note" className="cm-note" style={{ marginTop: 12, marginBottom: 0 }}>
+          No one on commission has these as a primary branch, so their sales earn nothing:{' '}
+          {unowned.map((u) => `${u.branchName || 'Unknown branch'} (${short(u.sales)})`).join(', ')}.
+          {' '}Make someone primary there in Users.
+        </div>
+      )}
     </div>
   )
 }
@@ -710,6 +725,7 @@ export default function BranchDashboard() {
     }).sort((a, b) => b.sales - a.sales)
     : commission?.team
   const teamEarned = team && focus ? team.reduce((s, t) => s + t.earned, 0) : commission?.totalEarned
+  const inFocus = (list) => (focus ? (list || []).filter((x) => x.branchId === focus.branchId) : list || [])
 
   return (
     <div className="overview-page">
@@ -762,6 +778,11 @@ export default function BranchDashboard() {
         <p style={{ color: 'var(--text-muted)' }}>No branches to show.</p>
       ) : (
         <>
+          {!focus && commission?.me && myBranches.length === 0 && (
+            <div role="note" className="cm-note">
+              You have no primary branch, so you earn no commission yet. Ask an admin to set one in Users.
+            </div>
+          )}
           {!focus && myBranches.length > 0 && (
             <>
               <div className="bd-tiles" style={{ marginBottom: 8 }}>
@@ -813,7 +834,8 @@ export default function BranchDashboard() {
               <BranchTable rows={data.branches} totals={totals} fmt={fmt} onOpen={(id) => setBranchId(String(id))} />
             </>
           )}
-          {team && <TeamCommission team={team} totalEarned={teamEarned} fmt={fmt} month={month} />}
+          {team && <TeamCommission team={team} totalEarned={teamEarned} fmt={fmt} month={month}
+            unowned={inFocus(commission.unowned)} clashes={inFocus(commission.clashes)} />}
         </>
       )}
 
