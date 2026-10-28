@@ -118,24 +118,115 @@ function CommissionTile({ me, fmt, short, wide, branchName }) {
 
 /** A tier list as plain lines, for tiers the editor shows but does not change. */
 function TierList({ tiers }) {
-  if (!tiers?.length) return <div className="bt-tiers-empty">No commission tiers</div>
+  if (!tiers?.length) return <p className="bt-quiet">No commission tiers</p>
   return (
     <ul className="bt-tiers">
       {tierRanges(tiers).map((t) => (
-        <li key={t.from}><span>{t.range}</span><strong>{t.rate}%</strong></li>
+        <li key={t.from}><span>{t.range}</span><strong className="num">{t.rate}%</strong></li>
       ))}
     </ul>
   )
+}
+
+/** Valid tiers from the editor's draft rows, ascending. */
+const cleanTiers = (draft) => fromDraft(draft || []).filter((t) => t.rate > 0).sort((a, b) => a.from - b.from)
+
+/** Where `sales` sits on `tiers`: the same rule the server pays on. */
+function tierStanding(sales, tiers) {
+  let index = -1
+  tiers.forEach((t, i) => { if (sales >= t.from) index = i })
+  const current = tiers[index] || null
+  const next = tiers[index + 1] || null
+  return {
+    current,
+    next,
+    earned: current ? (sales * current.rate) / 100 : 0,
+    remaining: next ? Math.max(0, next.from - sales) : 0,
+  }
+}
+
+/** Width of an element, kept up to date, so chart labels can be spaced in pixels. */
+function useWidth() {
+  const [el, setEl] = useState(null)
+  const [width, setWidth] = useState(0)
+  useEffect(() => {
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [el])
+  return [setEl, width]
+}
+
+/**
+ * This month's branch sales against the commission tiers: a track with a tick
+ * where each tier starts, filled to what the branch has sold, and the branch's
+ * own sales target as a dashed line. Labels that would touch are dropped.
+ */
+function TierTrack({ tiers, sales, salesTarget, short }) {
+  const [ref, width] = useWidth()
+  const top = tiers.length ? tiers[tiers.length - 1].from : 0
+  const max = Math.max(top * 1.25, sales * 1.08, salesTarget * 1.08, 1)
+  const at = (v) => Math.min(100, (v / max) * 100)
+  const MIN_GAP = 64
+  let lastAbove = -Infinity
+  let lastBelow = -Infinity
+  const ticks = tiers.map((t) => {
+    const x = (at(t.from) / 100) * width
+    const above = x - lastAbove >= 40
+    const below = x - lastBelow >= MIN_GAP
+    if (above) lastAbove = x
+    if (below) lastBelow = x
+    return { ...t, pos: at(t.from), above, below }
+  })
+  const targetX = (at(salesTarget) / 100) * width
+  const showTargetLabel = salesTarget > 0 && ticks.every((t) => Math.abs((t.pos / 100) * width - targetX) >= MIN_GAP)
+  return (
+    <div className="bt-track" ref={ref} role="img"
+      aria-label={`Sold ${short(sales)} of tiers starting at ${tiers.map((t) => `${short(t.from)} (${t.rate}%)`).join(', ')}`}>
+      <div className="bt-track-rates" aria-hidden="true">
+        {ticks.map((t) => t.above && <span key={t.from} style={{ left: `${t.pos}%` }}>{t.rate}%</span>)}
+      </div>
+      <div className="bt-track-bar">
+        <div className="bt-track-fill" style={{ width: `${at(sales)}%` }} />
+        {ticks.map((t) => <span key={t.from} className="bt-track-tick" style={{ left: `${t.pos}%` }} />)}
+        {salesTarget > 0 && <span className="bt-track-target" style={{ left: `${at(salesTarget)}%` }} />}
+      </div>
+      <div className="bt-track-amounts" aria-hidden="true">
+        {ticks.map((t) => t.below && <span key={t.from} className="num" style={{ left: `${t.pos}%` }}>{short(t.from)}</span>)}
+        {showTargetLabel && <span className="bt-track-target-label" style={{ left: `${at(salesTarget)}%` }}>Sales target</span>}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * One sentence on what the chosen tiers pay at this month's sales so far.
+ * `who` is the earner's first name, or null when nobody earns at the branch.
+ */
+function standingText({ who, sales, tiers, fmt, short, isPast }) {
+  if (!tiers.length) return 'No tiers, so no commission is paid here.'
+  const s = tierStanding(sales, tiers)
+  const sold = isPast ? `At ${short(sales)} sold` : `At ${short(sales)} sold so far`
+  if (!who) {
+    if (!s.current) return `${sold}, the branch is ${short(s.remaining)} short of the first target (${s.next.rate}% from ${short(s.next.from)}). Nobody is paid until someone is made primary here.`
+    return `${sold}, the branch is in the ${s.current.rate}% tier, worth ${fmt(s.earned)}. Nobody is paid until someone is made primary here.`
+  }
+  if (!s.current) return `${sold}, ${who} is ${short(s.remaining)} short of the first target (${s.next.rate}% from ${short(s.next.from)}) and earns nothing yet.`
+  if (!s.next) return `${sold}, ${who} is in the top ${s.current.rate}% tier and earns ${fmt(s.earned)}.`
+  return `${sold}, ${who} is in the ${s.current.rate}% tier and earns ${fmt(s.earned)}. ${short(s.remaining)} more reaches ${s.next.rate}%.`
 }
 
 /**
  * The month's budget and commission targets, one branch at a time. The list
  * picks a branch; the panel sets its overhead and sales targets and, for those
  * who manage commission, whether its primary person earns on their role's
- * tiers or on targets set for this branch alone.
+ * tiers or on targets set for this branch alone. `branchSales` is what each
+ * branch has sold this month, so every target is set against where it stands.
  */
-function BudgetEditor({ month, onClose, onSaved }) {
-  const { fmt } = useCurrency()
+function BudgetEditor({ month, branchSales = {}, onClose, onSaved }) {
+  const { fmt, currency } = useCurrency()
+  const short = useShortMoney()
   const { showError, showSuccess } = useAlert()
   const compact = useMediaQuery(COMPACT_QUERY)
   const [rows, setRows] = useState(null)
@@ -188,10 +279,11 @@ function BudgetEditor({ month, onClose, onSaved }) {
 
   const set = (branchId, patch) => setRows((rs) => rs.map((r) => (r.branchId === branchId ? { ...r, ...patch } : r)))
   const hasCustom = (r) => commission.canSet && Boolean(r.ownTiers)
+  const soldAt = (r) => (branchSales[r.branchId] != null ? num(branchSales[r.branchId]) : null)
 
   async function save() {
     // A branch switched to custom targets needs at least one, or the save is refused.
-    const empty = rows.find((r) => hasCustom(r) && !fromDraft(r.ownTiers).some((t) => t.rate > 0))
+    const empty = rows.find((r) => hasCustom(r) && !cleanTiers(r.ownTiers).length)
     if (empty) {
       setActiveId(empty.branchId)
       showError(`Add at least one commission target for ${empty.branchName}, or switch it back to the role rules`)
@@ -220,7 +312,20 @@ function BudgetEditor({ month, onClose, onSaved }) {
     const current = r.earner?.roleTiers?.length ? r.earner.roleTiers : commission.defaultTiers
     return current.length ? asDraft(current) : [{ from: '', rate: '' }]
   }
-  const budgetText = (r) => (num(r.salesTarget) > 0 || num(r.overheadTarget) > 0 ? `Sales ${fmt(num(r.salesTarget))}` : 'No budget yet')
+  const rowLine = (r) => {
+    const t = num(r.salesTarget)
+    const s = soldAt(r)
+    if (s == null) return t > 0 ? `Target ${short(t)}` : 'No sales target'
+    return t > 0 ? `${short(s)} of ${short(t)}` : `${short(s)} sold · no target`
+  }
+  const isPast = month < thisMonth()
+
+  const sold = active ? soldAt(active) : null
+  const target = active ? num(active.salesTarget) : 0
+  const tiersShown = active
+    ? (active.ownTiers ? cleanTiers(active.ownTiers) : (active.earner ? active.earner.roleTiers : commission.defaultTiers) || [])
+    : []
+  const who = active?.earner ? active.earner.name.split(' ')[0] : null
 
   return (
     <Modal
@@ -228,15 +333,15 @@ function BudgetEditor({ month, onClose, onSaved }) {
       size="xl"
       onClose={onClose}
       footer={<>
-        <button className="btn btn-outline" onClick={copyLastMonth} disabled={saving || !rows} style={{ marginRight: 'auto' }}>Copy last month</button>
+        <button className="btn btn-outline bt-copy" onClick={copyLastMonth} disabled={saving || !rows} style={{ marginRight: 'auto' }}>Copy last month</button>
         <button className="btn btn-outline" onClick={onClose} disabled={saving}>Cancel</button>
         <SaveBtn loading={saving} onClick={save}>Save all branches</SaveBtn>
       </>}
     >
       {!rows ? (
-        <div style={{ padding: 24, color: 'var(--text-muted)' }}>Loading…</div>
+        <p className="bt-quiet" style={{ padding: 24 }}>Loading…</p>
       ) : !rows.length ? (
-        <div style={{ padding: 24, color: 'var(--text-muted)' }}>No branches to set budgets for.</div>
+        <p className="bt-quiet" style={{ padding: 24 }}>No branches to set budgets for.</p>
       ) : (
         <div className="bt-layout">
           {compact ? (
@@ -245,56 +350,78 @@ function BudgetEditor({ month, onClose, onSaved }) {
               <select value={active.branchId} onChange={(e) => setActiveId(Number(e.target.value))}>
                 {rows.map((r) => (
                   <option key={r.branchId} value={r.branchId}>
-                    {r.branchName}{hasCustom(r) ? ' · custom commission' : ''}
+                    {r.branchName}{hasCustom(r) ? ' (own tiers)' : ''}
                   </option>
                 ))}
               </select>
             </label>
           ) : (
-            <div className="bt-list" role="tablist" aria-label="Branches">
-              {rows.map((r) => (
-                <button
-                  key={r.branchId}
-                  type="button"
-                  role="tab"
-                  aria-selected={r.branchId === active.branchId}
-                  className={`bt-branch${r.branchId === active.branchId ? ' is-active' : ''}`}
-                  onClick={() => setActiveId(r.branchId)}
-                >
-                  <span className="bt-branch-name">{r.branchName}</span>
-                  <span className="bt-branch-sub">{budgetText(r)}</span>
-                  {commission.canSet && (
-                    <span className={`bt-chip${hasCustom(r) ? ' is-custom' : ''}`}>
-                      {hasCustom(r) ? 'Custom commission' : 'Role rules'}
+            <div className="bt-side">
+              <div className="bt-list" role="tablist" aria-label="Branches" aria-orientation="vertical">
+                {rows.map((r) => (
+                  <button
+                    key={r.branchId}
+                    type="button"
+                    role="tab"
+                    aria-selected={r.branchId === active.branchId}
+                    className={`bt-branch${r.branchId === active.branchId ? ' is-active' : ''}`}
+                    onClick={() => setActiveId(r.branchId)}
+                  >
+                    <span className="bt-branch-top">
+                      <span className="bt-branch-name">{r.branchName}</span>
+                      {hasCustom(r) && <span className="bt-tag">Own tiers</span>}
                     </span>
-                  )}
-                </button>
-              ))}
-              <div className="bt-totals">
-                All branches
-                <div>Overhead {fmt(totalOverhead)}</div>
-                <div>Sales {fmt(totalSales)}</div>
+                    <span className="bt-branch-sub">{rowLine(r)}</span>
+                    {soldAt(r) != null && num(r.salesTarget) > 0 && (
+                      <span className="bt-branch-bar" aria-hidden="true">
+                        <span style={{ width: `${Math.min(100, (soldAt(r) / num(r.salesTarget)) * 100)}%` }} />
+                      </span>
+                    )}
+                  </button>
+                ))}
               </div>
+              <dl className="bt-totals">
+                <div><dt>Overhead targets</dt><dd className="num">{short(totalOverhead)}</dd></div>
+                <div><dt>Sales targets</dt><dd className="num">{short(totalSales)}</dd></div>
+              </dl>
             </div>
           )}
 
-          <div className="bt-panel" role={compact ? undefined : 'tabpanel'}>
-            <h4 className="bt-title">{active.branchName}</h4>
+          <div className="bt-panel" role={compact ? undefined : 'tabpanel'} aria-label={active.branchName}>
+            <div className="bt-head">
+              <h3>{active.branchName}</h3>
+              {sold != null && (
+                <p>
+                  Sold <strong className="num">{fmt(sold)}</strong> {isPast ? 'in' : 'so far in'} {monthLabel(month, 'long').split(' ')[0]}
+                  {target > 0 && <> · <span className="num">{Math.round((sold / target) * 100)}%</span> of its sales target</>}
+                </p>
+              )}
+            </div>
 
-            <section className="bt-section">
-              <h5>Budget</h5>
+            <section className="bt-section" aria-labelledby="bt-budget">
+              <h4 id="bt-budget">Budget</h4>
               <div className="bt-grid">
                 <label className="bt-field">
                   <span>Overhead target</span>
-                  <input type="number" min="0" step="0.01" value={active.overheadTarget} placeholder="0.00"
-                    onChange={(e) => set(active.branchId, { overheadTarget: e.target.value })} />
-                  <small>What it must bring in to pay its own running costs (rent, salaries, utilities).</small>
+                  <span className="bt-money">
+                    <span aria-hidden="true">{currency.symbol}</span>
+                    <input type="number" min="0" step="0.01" inputMode="decimal" value={active.overheadTarget} placeholder="0.00"
+                      onChange={(e) => set(active.branchId, { overheadTarget: e.target.value })} />
+                  </span>
+                  <small>What it must bring in to pay its own rent, salaries and bills.</small>
                 </label>
                 <label className="bt-field">
                   <span>Sales target</span>
-                  <input type="number" min="0" step="0.01" value={active.salesTarget} placeholder="0.00"
-                    onChange={(e) => set(active.branchId, { salesTarget: e.target.value })} />
-                  <small>What it should sell this month.</small>
+                  <span className="bt-money">
+                    <span aria-hidden="true">{currency.symbol}</span>
+                    <input type="number" min="0" step="0.01" inputMode="decimal" value={active.salesTarget} placeholder="0.00"
+                      onChange={(e) => set(active.branchId, { salesTarget: e.target.value })} />
+                  </span>
+                  <small>
+                    {sold != null && target > 0
+                      ? (sold >= target ? 'Already reached this month.' : `${short(target - sold)} still to sell.`)
+                      : 'What it should sell this month.'}
+                  </small>
                 </label>
               </div>
               <label className="bt-field">
@@ -305,13 +432,13 @@ function BudgetEditor({ month, onClose, onSaved }) {
             </section>
 
             {commission.canSet && (
-              <section className="bt-section">
-                <h5>Commission</h5>
+              <section className="bt-section" aria-labelledby="bt-commission">
+                <h4 id="bt-commission">Commission</h4>
                 <p className="bt-help">
                   {active.earner
-                    ? <>Paid to <strong>{active.earner.name}</strong> ({roleLabel(active.earner.role)}), the primary person here. </>
+                    ? <>Paid to <strong>{active.earner.name}</strong>, {roleLabel(active.earner.role)} and the primary person at {active.branchName}. </>
                     : <>No one on commission has {active.branchName} as their primary branch yet. Whoever you make primary in Users earns on this. </>}
-                  They see what they earn only once they reach a target.
+                  Staff see what they earn only once they reach a target.
                 </p>
 
                 <div className="bt-choices" role="radiogroup" aria-label={`Commission for ${active.branchName}`}>
@@ -320,29 +447,28 @@ function BudgetEditor({ month, onClose, onSaved }) {
                       onChange={() => set(active.branchId, { ownTiers: null })} />
                     <span>
                       <strong>Same as role rules</strong>
-                      <small>Uses the tiers set for {active.earner ? `the ${roleLabel(active.earner.role)} role` : 'each role'} under Commission rules.</small>
+                      <small>The {active.earner ? `${roleLabel(active.earner.role)}` : 'role'} tiers from Commission rules.</small>
                     </span>
                   </label>
                   <label className={`bt-choice${active.ownTiers ? ' is-on' : ''}`}>
                     <input type="radio" name="bt-commission" checked={Boolean(active.ownTiers)}
                       onChange={() => set(active.branchId, { ownTiers: startingTiers(active) })} />
                     <span>
-                      <strong>Custom targets for {active.branchName}</strong>
-                      <small>Only this branch, only {monthLabel(month)}. Copy last month carries them forward.</small>
+                      <strong>Own tiers for {active.branchName}</strong>
+                      <small>This branch in {monthLabel(month, 'long').split(' ')[0]} only. Copy last month carries them on.</small>
                     </span>
                   </label>
                 </div>
 
                 <div className="bt-tiers-box">
-                  {active.ownTiers ? (
-                    <TierEditor tiers={active.ownTiers} onChange={(tiers) => set(active.branchId, { ownTiers: tiers })} />
-                  ) : (
-                    <>
-                      <div className="bt-tiers-head">
-                        {active.earner ? `${active.earner.name} earns on` : 'Default tiers'}
-                      </div>
-                      <TierList tiers={active.earner ? active.earner.roleTiers : commission.defaultTiers} />
-                    </>
+                  {active.ownTiers
+                    ? <TierEditor tiers={active.ownTiers} summary={sold == null} onChange={(tiers) => set(active.branchId, { ownTiers: tiers })} />
+                    : <TierList tiers={tiersShown} />}
+                  {sold != null && tiersShown.length > 0 && (
+                    <div className="bt-standing">
+                      <TierTrack tiers={tiersShown} sales={sold} salesTarget={target} short={short} />
+                      <p>{standingText({ who, sales: sold, tiers: tiersShown, fmt, short, isPast })}</p>
+                    </div>
                   )}
                 </div>
               </section>
@@ -618,8 +744,12 @@ function TeamCommission({ team, totalEarned, fmt, month, unowned = [], clashes =
   )
 }
 
-/** Editable list of tiers: each row is where the band starts and its percent. */
-function TierEditor({ tiers, onChange }) {
+/**
+ * Editable list of tiers: each row is where the band starts and its percent.
+ * `summary` lists each band's range under the rows; leave it off where a chart
+ * already shows them.
+ */
+function TierEditor({ tiers, onChange, summary = true }) {
   const ranges = tierRanges(
     tiers.filter((t) => t.from !== '' && Number(t.rate) > 0)
       .map((t) => ({ from: Number(t.from), rate: Number(t.rate) }))
@@ -649,8 +779,8 @@ function TierEditor({ tiers, onChange }) {
         </tbody>
       </table>
       <button className="btn btn-outline btn-sm" onClick={() => onChange([...tiers, { from: '', rate: '' }])}>Add tier</button>
-      {ranges.length > 0 && (
-        <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 10, lineHeight: 1.6 }}>
+      {summary && ranges.length > 0 && (
+        <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 10, lineHeight: 1.6 }}>
           {ranges.map((r) => <div key={r.from}>{r.range}: <strong>{r.rate}%</strong> of all sales</div>)}
           <div>Below {Number(ranges[0].from).toLocaleString('en-US')}: no commission</div>
         </div>
@@ -971,7 +1101,12 @@ export default function BranchDashboard() {
       )}
 
       {editing && (
-        <BudgetEditor month={month} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); load(true) }} />
+        <BudgetEditor
+          month={month}
+          branchSales={Object.fromEntries((data?.branches || []).map((b) => [b.branchId, b.sales]))}
+          onClose={() => setEditing(false)}
+          onSaved={() => { setEditing(false); load(true) }}
+        />
       )}
     </div>
   )
