@@ -1117,6 +1117,56 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
 });
 
 // ── Warehouse report (warehouse_inventory + transfer economics + history) ──
+/**
+ * Pieces that moved through warehouses in a period: received from suppliers,
+ * arrived by transfer, and sent out by transfer. Stock leaves a warehouse when
+ * a transfer is made but only arrives once it is received, so a pending
+ * transfer counts as out at its source and not yet in at its destination.
+ * Grouped by warehouse, or by product within one warehouse when `byProduct`.
+ * Returns { [key]: { received, receivedValue, receipts, piecesIn, piecesOut } }.
+ */
+async function warehouseMovements({ warehouseIds, startDate, endDate, byProduct = false }) {
+  if (!warehouseIds.length) return {};
+  const { createdAt = {} } = prismaSaleCreatedAtClause(startDate, endDate);
+  const from = createdAt.gte || new Date(0);
+  const to = createdAt.lte || new Date("9999-12-31");
+  const key = (col) => (byProduct ? `"productId"` : col);
+  const [receipts, ins, outs] = await Promise.all([
+    prisma.$queryRawUnsafe(
+      `SELECT ${key(`"warehouseId"`)} AS "key", COUNT(*)::int AS "receipts",
+              COALESCE(SUM(quantity), 0)::int AS "received",
+              COALESCE(SUM("lineValueTotal"), 0)::float AS "receivedValue"
+       FROM warehouse_stock_receipts
+       WHERE "warehouseId" = ANY($1::int[]) AND "createdAt" >= $2 AND "createdAt" <= $3
+       GROUP BY 1`,
+      warehouseIds, from, to
+    ),
+    prisma.$queryRawUnsafe(
+      `SELECT ${key(`"toWarehouseId"`)} AS "key",
+              COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 0 ELSE COALESCE("receivedQuantity", quantity) END), 0)::int AS "piecesIn"
+       FROM stock_transfers
+       WHERE "toWarehouseId" = ANY($1::int[]) AND "createdAt" >= $2 AND "createdAt" <= $3
+       GROUP BY 1`,
+      warehouseIds, from, to
+    ),
+    prisma.$queryRawUnsafe(
+      `SELECT ${key(`"fromWarehouseId"`)} AS "key", COALESCE(SUM(quantity), 0)::int AS "piecesOut"
+       FROM stock_transfers
+       WHERE "fromWarehouseId" = ANY($1::int[]) AND "createdAt" >= $2 AND "createdAt" <= $3
+       GROUP BY 1`,
+      warehouseIds, from, to
+    ),
+  ]);
+  const out = {};
+  const at = (k) => (out[k] ||= { received: 0, receivedValue: 0, receipts: 0, piecesIn: 0, piecesOut: 0 });
+  for (const r of receipts) Object.assign(at(r.key), { received: r.received, receivedValue: roundMoney(r.receivedValue), receipts: r.receipts });
+  for (const r of ins) at(r.key).piecesIn = r.piecesIn;
+  for (const r of outs) at(r.key).piecesOut = r.piecesOut;
+  return out;
+}
+
+const NO_MOVEMENT = { received: 0, receivedValue: 0, receipts: 0, piecesIn: 0, piecesOut: 0 };
+
 router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
     const warehouseIdParam =
@@ -1171,6 +1221,7 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
         ])
       : [[], [], []];
 
+    const movedBy = await warehouseMovements({ warehouseIds, startDate, endDate });
     const stockByWarehouse = Object.fromEntries(stockRows.map((r) => [r.warehouseId, r]));
     const outByWarehouse = Object.fromEntries(transferOutRows.map((r) => [r.fromWarehouseId, r._count.id]));
     const inByWarehouse = Object.fromEntries(transferInRows.map((r) => [r.toWarehouseId, r._count.id]));
@@ -1195,6 +1246,8 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
         lowStockLines: Number(r.lowLines ?? 0),
         transfersIn: Number(inByWarehouse[w.id] ?? 0),
         transfersOut: Number(outByWarehouse[w.id] ?? 0),
+        // Pieces moved in the period (all time without dates).
+        ...(movedBy[w.id] || NO_MOVEMENT),
         stockNote:
           pieces === 0
             ? "No quantities recorded yet — receive stock via Warehouses → Stock (or transfers from a branch)."
@@ -1213,15 +1266,44 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
 
     if (singleWarehouse) {
       productLinesDetailWarehouseId = singleWarehouse.id;
+      // Products on hand, plus any that moved in the period and are now at zero.
+      const movedByProduct = await warehouseMovements({ warehouseIds: [singleWarehouse.id], startDate, endDate, byProduct: true });
+      const movedIds = Object.keys(movedByProduct).map(Number);
       const wis = await prisma.warehouseInventory.findMany({
-        where: { warehouseId: singleWarehouse.id, quantity: { gt: 0 } },
+        where: { warehouseId: singleWarehouse.id, OR: [{ quantity: { gt: 0 } }, { productId: { in: movedIds } }] },
         include: { product: { select: { id: true, name: true, category: true, costPrice: true, costPriceExpenses: true, price: true } } },
         orderBy: { productId: "asc" },
       });
       productLines = wis
-        .map(inventoryProductLine)
+        .map((wi) => ({ ...inventoryProductLine(wi), ...(movedByProduct[wi.productId] || NO_MOVEMENT) }))
         .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     }
+
+    // Deliveries into the listed warehouses in the period, newest first.
+    const receiptRows = warehouseIds.length
+      ? await prisma.warehouseStockReceipt.findMany({
+          where: { warehouseId: { in: warehouseIds }, ...transferDateClause },
+          take: 750,
+          orderBy: { createdAt: "desc" },
+          include: {
+            product: { select: { name: true } },
+            warehouse: { select: { name: true } },
+            receivedBy: { select: { fullName: true } },
+          },
+        })
+      : [];
+    const receiptHistory = receiptRows.map((r) => ({
+      id: r.id,
+      createdAt: r.createdAt,
+      productName: r.product?.name ?? "—",
+      warehouseName: r.warehouse?.name ?? "—",
+      quantity: r.quantity,
+      unitCost: r.unitCostSnapshot,
+      lineValue: r.lineValueTotal,
+      supplier: r.supplier || null,
+      receivedByName: r.receivedBy?.fullName ?? "—",
+      note: r.note || null,
+    }));
 
     const andClauses = [];
     if (startDate || endDate) {
@@ -1352,6 +1434,10 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
         lowStockLines: sumBy(summaries, (sm) => sm.lowStockLines),
         transfersIn: sumBy(summaries, (sm) => sm.transfersIn),
         transfersOut: sumBy(summaries, (sm) => sm.transfersOut),
+        received: sumBy(summaries, (sm) => sm.received),
+        receivedValue: roundMoney(sumBy(summaries, (sm) => sm.receivedValue)),
+        piecesIn: sumBy(summaries, (sm) => sm.piecesIn),
+        piecesOut: sumBy(summaries, (sm) => sm.piecesOut),
         sharedWarehousesListed: sharedListed,
         // Only explain shared warehouses when a branch filter is on, which is the case where
         // extra rows look unexpected. Unfiltered views need no note.
@@ -1366,6 +1452,7 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
       productLines,
       transferEconomics,
       transferHistory,
+      receiptHistory,
     });
   } catch (err) {
     console.error("[GET /reports/warehouse]", err);

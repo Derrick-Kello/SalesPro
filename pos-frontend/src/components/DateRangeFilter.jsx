@@ -131,8 +131,10 @@ function DateInput({ value, ariaLabel, onCommit, minYmd, maxYmd }) {
   function handleTextChange(e) {
     let raw = e.target.value
 
-    // Allow only digits and slashes
-    raw = raw.replace(/[^\d/]/g, '')
+    // Allow only digits and slashes; "-" and "." count as slashes. A slash typed
+    // straight after an auto-inserted one is dropped, or "27/10" typed in full
+    // became "27//10", which never parses, and the filter was quietly cleared.
+    raw = raw.replace(/[-.]/g, '/').replace(/[^\d/]/g, '').replace(/\/{2,}/g, '/')
 
     // Auto-insert slashes
     if (raw.length === 2 && text.length === 1 && !raw.includes('/')) raw += '/'

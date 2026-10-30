@@ -681,6 +681,8 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
     const sums = data.summaries || []
     const lines = data.productLines || []
     const xfers = data.transferHistory || []
+    const receipts = data.receiptHistory || []
+    const period = data.dateFiltered ? 'in period' : 'all time'
 
     model.sections.push({
       kind: 'stats',
@@ -691,8 +693,10 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         { label: 'Pieces on hand', value: num(r.totalPieces) },
         ...stockValueItems(r, money),
         { label: 'Low stock lines', value: num(r.lowStockLines) },
-        { label: 'Transfers in', value: num(r.transfersIn) },
-        { label: 'Transfers out', value: num(r.transfersOut) },
+        { label: `Pieces received (${period})`, value: num(r.received) },
+        { label: `Value received (${period})`, value: money(r.receivedValue) },
+        { label: `Pieces transferred in (${period})`, value: num(r.piecesIn) },
+        { label: `Pieces sent out (${period})`, value: num(r.piecesOut) },
       ],
     })
     model.sections.push({
@@ -734,11 +738,11 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         title: 'Warehouse balances',
         columns: [
           '#', 'Warehouse', 'Linked outlet', 'Opened', 'SKU lines', 'Pieces',
-          ...STOCK_VALUE_COLUMNS, 'Low lines', 'Transfers in', 'Transfers out', 'Note',
+          ...STOCK_VALUE_COLUMNS, 'Low lines', 'Received', 'Transferred in', 'Sent out', 'Note',
         ],
         align: [
           'right', 'left', 'left', 'left', 'right', 'right',
-          'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'left',
+          'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'left',
         ],
         rows: sums.map((s, i) => [
           i + 1,
@@ -749,8 +753,9 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
           num(s.totalPieces),
           ...stockValueCells(s, money),
           num(s.lowStockLines),
-          num(s.transfersIn),
-          num(s.transfersOut),
+          num(s.received),
+          num(s.piecesIn),
+          num(s.piecesOut),
           oneLine(s.stockNote) || '—',
         ]),
         footer: sums.length
@@ -760,16 +765,39 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
               sum(sums, (s) => s.totalPieces),
               ...stockValueTotals(sums, money),
               sum(sums, (s) => s.lowStockLines),
-              sum(sums, (s) => s.transfersIn),
-              sum(sums, (s) => s.transfersOut),
+              sum(sums, (s) => s.received),
+              sum(sums, (s) => s.piecesIn),
+              sum(sums, (s) => s.piecesOut),
               '',
             ]
           : null,
       })
 
       if (lines.length) {
-        model.sections.push(productDetailSection(lines, money, 'Product detail (single warehouse)'))
+        model.sections.push(productDetailSection(lines, money, 'Product detail (single warehouse)', { moves: true }))
       }
+
+      model.sections.push({
+        kind: 'table',
+        title: `Stock received (${period})`,
+        columns: ['#', 'When', 'Product', 'Warehouse', 'Qty', 'Unit cost', 'Value', 'Supplier', 'Received by', 'Note'],
+        align: ['right', 'left', 'left', 'left', 'right', 'right', 'right', 'left', 'left', 'left'],
+        rows: receipts.map((t, i) => [
+          i + 1,
+          { text: fmtDateTime(t.createdAt), value: t.createdAt ?? '' },
+          t.productName,
+          t.warehouseName,
+          num(t.quantity),
+          money(t.unitCost),
+          money(t.lineValue),
+          t.supplier ?? '—',
+          t.receivedByName ?? '—',
+          oneLine(t.note) || '—',
+        ]),
+        footer: receipts.length
+          ? ['', 'Total', '', '', sum(receipts, (t) => t.quantity), '', money(sum(receipts, (t) => t.lineValue)), '', '', '']
+          : null,
+      })
 
       model.sections.push({
         kind: 'table',
@@ -838,16 +866,18 @@ export function expenseListSection(expenses, money, title = 'Expenses') {
   }
 }
 
-function productDetailSection(lines, money, title) {
+/** `moves` adds received, transferred in and sent out columns (the warehouse report). */
+function productDetailSection(lines, money, title, { moves = false } = {}) {
   return {
     kind: 'table',
     title,
     columns: [
-      '#', 'Product', 'Category', 'Qty', 'Alert level', 'Unit CP', 'Unit Overhead', 'Unit Total Cost',
+      '#', 'Product', 'Category', 'Qty', ...(moves ? ['Received', 'Transferred in', 'Sent out'] : []),
+      'Alert level', 'Unit CP', 'Unit Overhead', 'Unit Total Cost',
       'Unit SP', 'Unit Profit', 'Stock value', 'Est. income', 'Est. profit', 'Supplier', 'Status',
     ],
     align: [
-      'right', 'left', 'left', 'right', 'right', 'right', 'right', 'right',
+      'right', 'left', 'left', 'right', ...(moves ? ['right', 'right', 'right'] : []), 'right', 'right', 'right', 'right',
       'right', 'right', 'right', 'right', 'right', 'left', 'left',
     ],
     rows: lines.map((p, i) => [
@@ -855,6 +885,7 @@ function productDetailSection(lines, money, title) {
       p.name,
       p.category ?? '—',
       num(p.quantity),
+      ...(moves ? [num(p.received), num(p.piecesIn), num(p.piecesOut)] : []),
       num(p.lowStockAlert),
       money(p.unitCostPrice),
       money(p.unitCostPriceExpenses),
@@ -870,6 +901,7 @@ function productDetailSection(lines, money, title) {
     footer: [
       '', 'Total', '',
       sum(lines, (p) => p.quantity),
+      ...(moves ? [sum(lines, (p) => p.received), sum(lines, (p) => p.piecesIn), sum(lines, (p) => p.piecesOut)] : []),
       '', '', '', '', '', '',
       money(sum(lines, (p) => p.lineCostValue)),
       money(sum(lines, (p) => p.lineEstimatedIncome)),

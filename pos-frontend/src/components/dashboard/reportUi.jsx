@@ -211,7 +211,12 @@ export function StockValueTotalCells({ rows, fmt }) {
 }
 
 /** One row per product on hand at a single branch or warehouse. */
-export function StockProductTable({ lines, fmt }) {
+/**
+ * `movementLabel` ("in period" or "all time") adds received, transferred in and
+ * sent out columns, for lines that carry them (the warehouse report).
+ */
+export function StockProductTable({ lines, fmt, movementLabel = null }) {
+  const moves = Boolean(movementLabel)
   const totals = lines.reduce(
     (acc, p) => ({
       qty: acc.qty + n0(p.quantity),
@@ -219,8 +224,11 @@ export function StockProductTable({ lines, fmt }) {
       income: acc.income + n0(p.lineEstimatedIncome),
       profit: acc.profit + n0(p.lineEstimatedProfit),
       low: acc.low + (p.isLowStock ? 1 : 0),
+      received: acc.received + n0(p.received),
+      piecesIn: acc.piecesIn + n0(p.piecesIn),
+      piecesOut: acc.piecesOut + n0(p.piecesOut),
     }),
-    { qty: 0, value: 0, income: 0, profit: 0, low: 0 }
+    { qty: 0, value: 0, income: 0, profit: 0, low: 0, received: 0, piecesIn: 0, piecesOut: 0 }
   )
   return (
     <div className="table-container">
@@ -231,6 +239,9 @@ export function StockProductTable({ lines, fmt }) {
             <th>Product</th>
             <th>Category</th>
             <th style={RIGHT}>Qty</th>
+            {moves && <th style={RIGHT} title={`Received from suppliers, ${movementLabel}`}>Received</th>}
+            {moves && <th style={RIGHT} title={`Arrived by transfer, ${movementLabel}`}>Transferred in</th>}
+            {moves && <th style={RIGHT} title={`Sent out by transfer, ${movementLabel}`}>Sent out</th>}
             <th style={RIGHT}>Alert level</th>
             <th style={RIGHT}>Unit CP</th>
             <th style={RIGHT}>Unit Overhead</th>
@@ -247,7 +258,7 @@ export function StockProductTable({ lines, fmt }) {
         <tbody>
           {lines.length === 0 && (
             <tr>
-              <td colSpan={15} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px 0' }}>
+              <td colSpan={moves ? 18 : 15} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px 0' }}>
                 No products match this search.
               </td>
             </tr>
@@ -258,6 +269,9 @@ export function StockProductTable({ lines, fmt }) {
               <td style={{ fontWeight: 600 }}>{p.name}</td>
               <td><span className="badge badge-info">{p.category ?? '—'}</span></td>
               <td style={RIGHT}>{n0(p.quantity)}</td>
+              {moves && <td style={RIGHT}>{n0(p.received)}</td>}
+              {moves && <td style={RIGHT}>{n0(p.piecesIn)}</td>}
+              {moves && <td style={RIGHT}>{n0(p.piecesOut)}</td>}
               <td style={RIGHT}>{n0(p.lowStockAlert)}</td>
               <td style={{ ...RIGHT, color: 'var(--text-muted)' }}>{fmt(n0(p.unitCostPrice))}</td>
               <td style={{ ...RIGHT, color: 'var(--text-muted)' }}>{fmt(n0(p.unitCostPriceExpenses))}</td>
@@ -285,6 +299,9 @@ export function StockProductTable({ lines, fmt }) {
             <tr style={TOTAL_ROW_STYLE}>
               <td colSpan={3}>Total</td>
               <td style={RIGHT}>{totals.qty}</td>
+              {moves && <td style={RIGHT}>{totals.received}</td>}
+              {moves && <td style={RIGHT}>{totals.piecesIn}</td>}
+              {moves && <td style={RIGHT}>{totals.piecesOut}</td>}
               <td colSpan={6} />
               <td style={RIGHT}>{fmt(totals.value)}</td>
               <td style={RIGHT}>{fmt(totals.income)}</td>
