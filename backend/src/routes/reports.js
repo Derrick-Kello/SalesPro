@@ -1167,6 +1167,70 @@ async function warehouseMovements({ warehouseIds, startDate, endDate, byProduct 
 
 const NO_MOVEMENT = { received: 0, receivedValue: 0, receipts: 0, piecesIn: 0, piecesOut: 0 };
 
+/**
+ * Each warehouse line as it stood at the end of `asOf`: today's quantity with
+ * every delivery and transfer recorded after that moment undone. A warehouse
+ * opened after `asOf` held nothing. Stock changed without a record (Warehouses
+ * → Stock) cannot be undone, so a line can work out below zero; it is shown as
+ * zero and the pieces are returned as `unplaced`.
+ * Returns [{ warehouseId, productId, quantity, unplaced, lowStockAlert, supplier }].
+ */
+async function warehouseLinesAsOf(warehouseIds, asOf) {
+  if (!warehouseIds.length) return [];
+  const rows = await prisma.$queryRawUnsafe(
+    `WITH after AS (
+       SELECT wid, pid, SUM(q)::int AS q FROM (
+         SELECT "warehouseId" AS wid, "productId" AS pid, quantity AS q
+         FROM warehouse_stock_receipts WHERE "warehouseId" = ANY($1::int[]) AND "createdAt" > $2
+         UNION ALL
+         SELECT "toWarehouseId", "productId", CASE WHEN status = 'PENDING' THEN 0 ELSE COALESCE("receivedQuantity", quantity) END
+         FROM stock_transfers WHERE "toWarehouseId" = ANY($1::int[]) AND "createdAt" > $2
+         UNION ALL
+         SELECT "fromWarehouseId", "productId", -quantity
+         FROM stock_transfers WHERE "fromWarehouseId" = ANY($1::int[]) AND "createdAt" > $2
+       ) m GROUP BY 1, 2
+     ),
+     now AS (SELECT * FROM warehouse_inventory WHERE "warehouseId" = ANY($1::int[]))
+     SELECT COALESCE(n."warehouseId", a.wid) AS "warehouseId", COALESCE(n."productId", a.pid) AS "productId",
+            (COALESCE(n.quantity, 0) - COALESCE(a.q, 0))::int AS "raw",
+            COALESCE(n."lowStockAlert", 10) AS "lowStockAlert", n.supplier AS "supplier"
+     FROM now n FULL JOIN after a ON a.wid = n."warehouseId" AND a.pid = n."productId"
+     JOIN warehouses w ON w.id = COALESCE(n."warehouseId", a.wid)
+     WHERE w."createdAt" <= $2`,
+    warehouseIds, asOf
+  );
+  return rows.map((r) => ({
+    warehouseId: r.warehouseId,
+    productId: r.productId,
+    quantity: Math.max(0, r.raw),
+    unplaced: Math.max(0, -r.raw),
+    lowStockAlert: r.lowStockAlert,
+    supplier: r.supplier,
+  }));
+}
+
+/** The same figures the stock SQL gives, summed per warehouse from as-of lines. */
+async function stockRowsFromLines(lines) {
+  const products = await prisma.product.findMany({
+    where: { id: { in: [...new Set(lines.map((l) => l.productId))] } },
+    select: { id: true, costPrice: true, costPriceExpenses: true, price: true },
+  });
+  const byId = Object.fromEntries(products.map((p) => [p.id, p]));
+  const out = {};
+  for (const l of lines) {
+    const p = byId[l.productId] || {};
+    const r = (out[l.warehouseId] ||= { warehouseId: l.warehouseId, skuCount: 0, pieces: 0, costPriceTotal: 0, overheadTotal: 0, retailTotal: 0, lowLines: 0, unplaced: 0 });
+    if (l.quantity > 0) r.skuCount += 1;
+    r.pieces += l.quantity;
+    r.costPriceTotal += l.quantity * (p.costPrice || 0);
+    r.overheadTotal += l.quantity * (p.costPriceExpenses || 0);
+    r.retailTotal += l.quantity * (p.price || 0);
+    if (l.quantity <= l.lowStockAlert) r.lowLines += 1;
+    r.unplaced += l.unplaced;
+  }
+  return Object.values(out);
+}
+
 router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANAGER"), checkPermission("reports.view"), async (req, res) => {
   try {
     const warehouseIdParam =
@@ -1221,8 +1285,14 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
         ])
       : [[], [], []];
 
+    // A past end date shows stock as it stood then; otherwise today's levels.
+    const periodEnd = transferDateClause.createdAt?.lte;
+    const asOf = periodEnd && periodEnd < new Date() ? periodEnd : null;
+    const asOfLines = asOf ? await warehouseLinesAsOf(warehouseIds, asOf) : null;
+    const stockSource = asOfLines ? await stockRowsFromLines(asOfLines) : stockRows;
+
     const movedBy = await warehouseMovements({ warehouseIds, startDate, endDate });
-    const stockByWarehouse = Object.fromEntries(stockRows.map((r) => [r.warehouseId, r]));
+    const stockByWarehouse = Object.fromEntries(stockSource.map((r) => [r.warehouseId, r]));
     const outByWarehouse = Object.fromEntries(transferOutRows.map((r) => [r.fromWarehouseId, r._count.id]));
     const inByWarehouse = Object.fromEntries(transferInRows.map((r) => [r.toWarehouseId, r._count.id]));
 
@@ -1248,9 +1318,11 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
         transfersOut: Number(outByWarehouse[w.id] ?? 0),
         // Pieces moved in the period (all time without dates).
         ...(movedBy[w.id] || NO_MOVEMENT),
-        stockNote:
-          pieces === 0
-            ? "No quantities recorded yet — receive stock via Warehouses → Stock (or transfers from a branch)."
+        unplaced: Number(r.unplaced ?? 0),
+        stockNote: asOf && new Date(w.createdAt) > asOf
+          ? "Not open yet on this date."
+          : pieces === 0
+            ? (asOf ? "No stock on this date." : "No quantities recorded yet — receive stock via Warehouses → Stock (or transfers from a branch).")
             : null,
       };
     });
@@ -1269,11 +1341,20 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
       // Products on hand, plus any that moved in the period and are now at zero.
       const movedByProduct = await warehouseMovements({ warehouseIds: [singleWarehouse.id], startDate, endDate, byProduct: true });
       const movedIds = Object.keys(movedByProduct).map(Number);
-      const wis = await prisma.warehouseInventory.findMany({
-        where: { warehouseId: singleWarehouse.id, OR: [{ quantity: { gt: 0 } }, { productId: { in: movedIds } }] },
-        include: { product: { select: { id: true, name: true, category: true, costPrice: true, costPriceExpenses: true, price: true } } },
-        orderBy: { productId: "asc" },
-      });
+      const productSelect = { id: true, name: true, category: true, costPrice: true, costPriceExpenses: true, price: true };
+      let wis;
+      if (asOfLines) {
+        const mine = asOfLines.filter((l) => l.warehouseId === singleWarehouse.id && (l.quantity > 0 || movedIds.includes(l.productId)));
+        const products = await prisma.product.findMany({ where: { id: { in: mine.map((l) => l.productId) } }, select: productSelect });
+        const productBy = Object.fromEntries(products.map((p) => [p.id, p]));
+        wis = mine.map((l) => ({ ...l, product: productBy[l.productId] }));
+      } else {
+        wis = await prisma.warehouseInventory.findMany({
+          where: { warehouseId: singleWarehouse.id, OR: [{ quantity: { gt: 0 } }, { productId: { in: movedIds } }] },
+          include: { product: { select: productSelect } },
+          orderBy: { productId: "asc" },
+        });
+      }
       productLines = wis
         .map((wi) => ({ ...inventoryProductLine(wi), ...(movedByProduct[wi.productId] || NO_MOVEMENT) }))
         .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
@@ -1423,6 +1504,8 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
       dateFiltered: !!(startDate || endDate),
       startDate: startDate || null,
       endDate: endDate || null,
+      /** Set when stock figures are for the end of a past end date rather than today. */
+      stockAsOf: asOf ? endDate : null,
       summaries,
       rollup: {
         warehousesListed: summaries.length,
@@ -1438,6 +1521,7 @@ router.get("/warehouse", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MAN
         receivedValue: roundMoney(sumBy(summaries, (sm) => sm.receivedValue)),
         piecesIn: sumBy(summaries, (sm) => sm.piecesIn),
         piecesOut: sumBy(summaries, (sm) => sm.piecesOut),
+        unplaced: sumBy(summaries, (sm) => sm.unplaced),
         sharedWarehousesListed: sharedListed,
         // Only explain shared warehouses when a branch filter is on, which is the case where
         // extra rows look unexpected. Unfiltered views need no note.

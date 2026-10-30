@@ -690,7 +690,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
       items: [
         { label: 'Warehouses listed', value: num(r.warehousesListed ?? sums.length) },
         { label: 'SKU lines (sum of rows)', value: r.distinctSkusHedged ?? '—' },
-        { label: 'Pieces on hand', value: num(r.totalPieces) },
+        { label: data.stockAsOf ? `Pieces on hand on ${fmtDate(data.stockAsOf)}` : 'Pieces on hand now', value: num(r.totalPieces) },
         ...stockValueItems(r, money),
         { label: 'Low stock lines', value: num(r.lowStockLines) },
         { label: `Pieces received (${period})`, value: num(r.received) },

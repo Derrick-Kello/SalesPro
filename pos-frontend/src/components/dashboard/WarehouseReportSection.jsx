@@ -58,6 +58,8 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
   const te = data.transferEconomics || {}
   // What the movement figures cover, for labels.
   const period = data.dateFiltered ? 'in period' : 'all time'
+  // Stock figures are for the end of a past end date, or today.
+  const stockWhen = data.stockAsOf ? `on ${fmtDate(data.stockAsOf)}` : 'now'
 
   const hasProductDetail = lines.length > 0
   const [view, setView] = useState('balances')
@@ -201,12 +203,21 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
         {data.dateFiltered === true && (
           <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14, maxWidth: 720 }}>
             Stock received, transferred in and sent out from <strong>{data.startDate ? fmtDate(data.startDate) : 'the start'}</strong> to{' '}
-            <strong>{data.endDate ? fmtDate(data.endDate) : 'today'}</strong>. Pieces on hand and stock value are today&apos;s levels.
+            <strong>{data.endDate ? fmtDate(data.endDate) : 'today'}</strong>.{' '}
+            {data.stockAsOf
+              ? <>Pieces on hand and stock value are as they stood at the end of <strong>{fmtDate(data.stockAsOf)}</strong>, valued at today&apos;s prices.</>
+              : <>Pieces on hand and stock value are today&apos;s levels.</>}
           </p>
         )}
         {data.dateFiltered === false && (
           <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14, maxWidth: 720 }}>
             Received, in and out cover all time. Pick dates above to see what moved in a period; pieces on hand and stock value are always today&apos;s levels.
+          </p>
+        )}
+        {data.stockAsOf && num(r.unplaced) > 0 && (
+          <p role="note" style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14, maxWidth: 720 }}>
+            {num(r.unplaced)} pieces were taken off under Warehouses → Stock without a record, so they cannot be placed on this
+            date and are left out of the figures above.
           </p>
         )}
         {r.rollupHint && (
@@ -244,9 +255,9 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
           items={[
             { label: 'Warehouses listed', value: r.warehousesListed ?? sums.length ?? 0 },
             { label: 'SKU lines (Σ rows)', value: r.distinctSkusHedged ?? '—' },
-            { label: 'Pieces on hand (Σ)', value: r.totalPieces ?? 0 },
+            { label: `Pieces on hand ${stockWhen}`, value: r.totalPieces ?? 0 },
             {
-              label: 'Warehouse stock value',
+              label: `Stock value ${stockWhen}`,
               value: fmt(r.totalStockValue ?? r.totalCostValue ?? 0),
               sub: `Est. profit ${fmt(r.totalEstimatedProfit ?? 0)}`,
               tone: 'success',
@@ -532,7 +543,7 @@ export default function WarehouseReportSection({ data, fmt, title, onRefresh }) 
               ]}
               style={{ marginBottom: 8 }}
             />
-            <h3 style={{ margin: '18px 0 12px', fontSize: 15, fontWeight: 700 }}>Stock standing now</h3>
+            <h3 style={{ margin: '18px 0 12px', fontSize: 15, fontWeight: 700 }}>Stock {stockWhen}</h3>
             <ReportStats
               items={[
                 { label: 'SKU lines', value: num(r.distinctSkusHedged) },
