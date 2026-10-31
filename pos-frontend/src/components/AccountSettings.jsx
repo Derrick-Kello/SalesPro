@@ -1,19 +1,22 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { KeyRound, Download, Check, LogOut, Coins } from 'lucide-react'
+import { KeyRound, Download, Check, LogOut, Coins, Wrench } from 'lucide-react'
 import Modal from './Modal'
 import PasswordInput from './PasswordInput'
 import InstallGuide from './InstallGuide'
 import CurrencyPicker from './CurrencyPicker'
+import DeveloperSettings from './DeveloperSettings'
 import { SaveBtn } from './LoadingRow'
 import { api } from '../api/client'
 import { useAuth } from '../context/AuthContext'
+import { isDevMode } from '../utils/devMode'
 
 const TABS = [
   { key: 'password', label: 'Change password', icon: KeyRound },
   { key: 'currency', label: 'Currency',        icon: Coins },
   { key: 'install',  label: 'Install app',     icon: Download },
 ]
+const DEV_TAB = { key: 'developer', label: 'Developer', icon: Wrench }
 
 const EMPTY = { currentPassword: '', newPassword: '', confirmPassword: '' }
 
@@ -25,6 +28,8 @@ const EMPTY = { currentPassword: '', newPassword: '', confirmPassword: '' }
  */
 export default function AccountSettings({ onClose }) {
   const [tab, setTab] = useState('password')
+  const [devMode, setDevModeOn] = useState(isDevMode)
+  const tabs = devMode ? [...TABS, DEV_TAB] : TABS
   const { logout } = useAuth()
   const navigate = useNavigate()
 
@@ -39,7 +44,7 @@ export default function AccountSettings({ onClose }) {
   return (
     <Modal title="My settings" onClose={onClose} size="lg" footer={footer}>
       <div style={{ display: 'flex', gap: 4, borderBottom: '1.5px solid var(--border)', marginBottom: 20, overflowX: 'auto' }}>
-        {TABS.map(({ key, label, icon: Icon }) => (
+        {tabs.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
             type="button"
@@ -61,6 +66,9 @@ export default function AccountSettings({ onClose }) {
       {tab === 'password' && <ChangePassword />}
       {tab === 'currency' && <CurrencyPicker />}
       {tab === 'install' && <InstallGuide />}
+      {tab === 'developer' && devMode && (
+        <DeveloperSettings onExit={() => { setDevModeOn(false); setTab('password') }} />
+      )}
     </Modal>
   )
 }

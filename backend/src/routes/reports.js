@@ -979,6 +979,12 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
       }),
     ]);
 
+    // A past end date shows stock as it stood then; otherwise today's levels.
+    const periodEnd = saleDateClause.createdAt?.lte;
+    const asOf = periodEnd && periodEnd < new Date() ? periodEnd : null;
+    const asOfLines = asOf ? await branchLinesAsOf(branchIds, asOf) : null;
+    const stockSource = asOfLines ? await stockRowsFromLines(asOfLines, "branchId") : stockRows;
+
     /** Per-user sales in the same window, so the staff tab shows who is trading. */
     const userSales = await prisma.sale.groupBy({
       by: ["userId"],
@@ -989,7 +995,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
 
     const byId = (rows, key) =>
       Object.fromEntries(rows.map((r) => [r[key] ?? "none", r]));
-    const stockById = byId(stockRows, "branchId");
+    const stockById = byId(stockSource, "branchId");
     const salesById = byId(salesRows, "branchId");
     const itemsById = byId(itemRows, "branchId");
     const expenseById = byId(expenseRows, "branchId");
@@ -1028,9 +1034,11 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         totalExpenses: Number(ex._sum?.amount ?? 0),
         transfersIn: Number(transferInById[b.id]?._count?.id ?? 0),
         transfersOut: Number(transferOutById[b.id]?._count?.id ?? 0),
-        stockNote:
-          pieces === 0
-            ? "No stock recorded at this outlet yet — receive stock via Purchase → Receive or a transfer."
+        unplaced: Number(st.unplaced ?? 0),
+        stockNote: asOf && new Date(b.createdAt) > asOf
+          ? "Not open yet on this date."
+          : pieces === 0
+            ? (asOf ? "No stock on this date." : "No stock recorded at this outlet yet — receive stock via Purchase → Receive or a transfer.")
             : null,
       };
     });
@@ -1040,10 +1048,22 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
     let productLinesDetailBranchId = null;
     if (branches.length === 1) {
       productLinesDetailBranchId = branches[0].id;
-      const rows = await prisma.branchInventory.findMany({
-        where: { branchId: branches[0].id, quantity: { gt: 0 } },
-        include: { product: { select: { name: true, category: true, costPrice: true, costPriceExpenses: true, price: true } } },
-      });
+      const productSelect = { name: true, category: true, costPrice: true, costPriceExpenses: true, price: true };
+      let rows;
+      if (asOfLines) {
+        const mine = asOfLines.filter((l) => l.branchId === branches[0].id && l.quantity > 0);
+        const products = await prisma.product.findMany({
+          where: { id: { in: mine.map((l) => l.productId) } },
+          select: { id: true, ...productSelect },
+        });
+        const productBy = Object.fromEntries(products.map((p) => [p.id, p]));
+        rows = mine.map((l) => ({ ...l, product: productBy[l.productId] }));
+      } else {
+        rows = await prisma.branchInventory.findMany({
+          where: { branchId: branches[0].id, quantity: { gt: 0 } },
+          include: { product: { select: productSelect } },
+        });
+      }
       productLines = rows
         .map(inventoryProductLine)
         .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
@@ -1077,6 +1097,8 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
       startDate: startDate || null,
       endDate: endDate || null,
       branchId: scopeBranchId ?? null,
+      /** Set when stock figures are for the end of a past end date rather than today. */
+      stockAsOf: asOf ? endDate : null,
       rollup: {
         branchesListed: summaries.length,
         activeBranches: summaries.filter((s) => s.isActive).length,
@@ -1084,6 +1106,7 @@ router.get("/branches", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "MANA
         totalPieces: total((s) => s.totalPieces),
         ...rollupStockValue(summaries),
         lowStockLines: total((s) => s.lowStockLines),
+        unplaced: total((s) => s.unplaced),
         salesCount,
         salesRevenue,
         itemsSold: total((s) => s.itemsSold),
@@ -1209,8 +1232,68 @@ async function warehouseLinesAsOf(warehouseIds, asOf) {
   }));
 }
 
-/** The same figures the stock SQL gives, summed per warehouse from as-of lines. */
-async function stockRowsFromLines(lines) {
+/**
+ * Each branch line as it stood at the end of `asOf`: today's quantity with
+ * every receipt, transfer, sale and cancellation recorded after that moment
+ * undone. A transfer lands when it is received; a cancelled sale left the
+ * shelf when it was rung up and came back when the audit log says it was
+ * cancelled. Stock changed without a record (Inventory → Adjust) cannot be
+ * undone, so as with warehouses those pieces come back as `unplaced`.
+ * Returns [{ branchId, productId, quantity, unplaced, lowStockAlert, supplier }].
+ */
+async function branchLinesAsOf(branchIds, asOf) {
+  if (!branchIds.length) return [];
+  const rows = await prisma.$queryRawUnsafe(
+    `WITH cancels AS (
+       SELECT s.id, COALESCE(MAX(al."createdAt"), s."createdAt") AS at
+       FROM sales s
+       LEFT JOIN audit_logs al ON al.action = 'CANCEL_SALE' AND al."entityId" = s.id::text
+       WHERE s.status = 'CANCELLED' AND s."branchId" = ANY($1::int[])
+       GROUP BY s.id
+     ),
+     after AS (
+       SELECT bid, pid, SUM(q)::int AS q FROM (
+         SELECT "branchId" AS bid, "productId" AS pid, quantity AS q
+         FROM warehouse_stock_receipts WHERE "branchId" = ANY($1::int[]) AND "createdAt" > $2
+         UNION ALL
+         SELECT "toBranchId", "productId", COALESCE("receivedQuantity", quantity)
+         FROM stock_transfers
+         WHERE "toBranchId" = ANY($1::int[]) AND status <> 'PENDING' AND COALESCE("receivedAt", "createdAt") > $2
+         UNION ALL
+         SELECT "fromBranchId", "productId", -quantity
+         FROM stock_transfers WHERE "fromBranchId" = ANY($1::int[]) AND "createdAt" > $2
+         UNION ALL
+         SELECT s."branchId", si."productId", -si.quantity
+         FROM sale_items si JOIN sales s ON s.id = si."saleId"
+         WHERE s."branchId" = ANY($1::int[]) AND s.status IN ('COMPLETED', 'PARTIALLY_PAID', 'CANCELLED')
+           AND s."createdAt" > $2
+         UNION ALL
+         SELECT s."branchId", si."productId", si.quantity
+         FROM sale_items si JOIN sales s ON s.id = si."saleId" JOIN cancels c ON c.id = s.id
+         WHERE c.at > $2
+       ) m GROUP BY 1, 2
+     ),
+     now AS (SELECT * FROM branch_inventory WHERE "branchId" = ANY($1::int[]))
+     SELECT COALESCE(n."branchId", a.bid) AS "branchId", COALESCE(n."productId", a.pid) AS "productId",
+            (COALESCE(n.quantity, 0) - COALESCE(a.q, 0))::int AS "raw",
+            COALESCE(n."lowStockAlert", 10) AS "lowStockAlert", n.supplier AS "supplier"
+     FROM now n FULL JOIN after a ON a.bid = n."branchId" AND a.pid = n."productId"
+     JOIN branches b ON b.id = COALESCE(n."branchId", a.bid)
+     WHERE b."createdAt" <= $2`,
+    branchIds, asOf
+  );
+  return rows.map((r) => ({
+    branchId: r.branchId,
+    productId: r.productId,
+    quantity: Math.max(0, r.raw),
+    unplaced: Math.max(0, -r.raw),
+    lowStockAlert: r.lowStockAlert,
+    supplier: r.supplier,
+  }));
+}
+
+/** The same figures the stock SQL gives, summed per warehouse (or branch) from as-of lines. */
+async function stockRowsFromLines(lines, key = "warehouseId") {
   const products = await prisma.product.findMany({
     where: { id: { in: [...new Set(lines.map((l) => l.productId))] } },
     select: { id: true, costPrice: true, costPriceExpenses: true, price: true },
@@ -1219,7 +1302,7 @@ async function stockRowsFromLines(lines) {
   const out = {};
   for (const l of lines) {
     const p = byId[l.productId] || {};
-    const r = (out[l.warehouseId] ||= { warehouseId: l.warehouseId, skuCount: 0, pieces: 0, costPriceTotal: 0, overheadTotal: 0, retailTotal: 0, lowLines: 0, unplaced: 0 });
+    const r = (out[l[key]] ||= { [key]: l[key], skuCount: 0, pieces: 0, costPriceTotal: 0, overheadTotal: 0, retailTotal: 0, lowLines: 0, unplaced: 0 });
     if (l.quantity > 0) r.skuCount += 1;
     r.pieces += l.quantity;
     r.costPriceTotal += l.quantity * (p.costPrice || 0);

@@ -19,14 +19,43 @@ function isGatewayFailure(method, status) {
   return status === 502 || status === 503 || (method === 'GET' && status === 504)
 }
 
+export const SERVERS = { primary: API_BASE, fallback: FALLBACK_BASE }
+
+// Developer mode can pin this device to one server, skipping the failover.
+const SERVER_KEY = 'pos.apiServer'
+
+/** 'primary', 'fallback', or null for automatic failover. */
+export function getServerOverride() {
+  try {
+    const v = localStorage.getItem(SERVER_KEY)
+    return v === 'primary' || (v === 'fallback' && FALLBACK_BASE) ? v : null
+  } catch { return null }
+}
+
+export function setServerOverride(server) {
+  try {
+    if (server) localStorage.setItem(SERVER_KEY, server)
+    else localStorage.removeItem(SERVER_KEY)
+  } catch { /* private mode */ }
+}
+
+/** The server the next request goes to first. */
+export function currentServer() {
+  return getServerOverride()
+    || (FALLBACK_BASE && Date.now() < primaryDownUntil ? 'fallback' : 'primary')
+}
+
 // Tries the primary then the fallback (or the reverse during the cooldown).
 // Throws only if the last backend tried could not be reached at all.
 async function send(method, path, init) {
-  const bases = !FALLBACK_BASE
-    ? [API_BASE]
-    : Date.now() < primaryDownUntil
-      ? [FALLBACK_BASE, API_BASE]
-      : [API_BASE, FALLBACK_BASE]
+  const override = getServerOverride()
+  const bases = override
+    ? [SERVERS[override]]
+    : !FALLBACK_BASE
+      ? [API_BASE]
+      : Date.now() < primaryDownUntil
+        ? [FALLBACK_BASE, API_BASE]
+        : [API_BASE, FALLBACK_BASE]
 
   for (const [i, base] of bases.entries()) {
     const isLast = i === bases.length - 1

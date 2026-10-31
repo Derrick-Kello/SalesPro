@@ -557,7 +557,7 @@ export function buildReportModel({ type, data, title, meta, money, layout = 'bot
         { label: 'Staff without a branch', value: num(r.unassignedStaff) },
         { label: 'Warehouses without a branch', value: num(r.unlinkedWarehouses) },
         { label: 'SKU lines', value: num(r.distinctSkus) },
-        { label: 'Pieces on shelves', value: num(r.totalPieces) },
+        { label: data.stockAsOf ? `Pieces on shelves on ${fmtDate(data.stockAsOf)}` : 'Pieces on shelves now', value: num(r.totalPieces) },
         ...stockValueItems(r, money),
         { label: 'Low stock lines', value: num(r.lowStockLines) },
       ],
@@ -864,6 +864,60 @@ export function expenseListSection(expenses, money, title = 'Expenses') {
     ]),
     footer: expenses.length ? ['Total', '', '', '', '', '', money(sum(expenses, (e) => e.amount))] : null,
   }
+}
+
+/**
+ * Receipt history: one row per stock receipt as listed on screen, then every
+ * line inside them. `statusOf(group)` gives the payment status shown in the list.
+ */
+export function purchaseReceiptSections(groups, money, statusOf) {
+  const place = (d) => oneLine([d?.name, d?.type !== 'BRANCH' && d?.branchName].filter(Boolean).join(' · '))
+  const lines = groups.flatMap((g) => g.rows.map((r) => ({ g, r })))
+  return [
+    {
+      kind: 'table',
+      title: 'Receipts',
+      columns: ['Date', 'Receipt', 'Destination', 'Type', 'Items', 'Qty', 'Total value', 'Status', 'Suppliers'],
+      align: ['left', 'left', 'left', 'left', 'right', 'right', 'right', 'left', 'left'],
+      rows: groups.map((g) => [
+        { text: fmtDateTime(g.latestAt), value: g.latestAt ?? '' },
+        oneLine(g.batchId ? `Stock receipt #${g.batchId}` : g.motherName),
+        place(g.destination),
+        g.destination?.type === 'BRANCH' ? 'Branch' : 'Warehouse',
+        g.rows.length,
+        num(g.qty),
+        money(g.value),
+        statusOf(g),
+        oneLine(g.suppliers.join(', ')),
+      ]),
+      footer: groups.length
+        ? ['Total', '', '', '', lines.length, sum(groups, (g) => g.qty), money(sum(groups, (g) => g.value)), '', '']
+        : null,
+    },
+    {
+      kind: 'table',
+      title: 'Receipt lines',
+      columns: ['Date', 'Receipt', 'Destination', 'Product', 'Tag', 'Qty', 'Unit cost', 'Line value', 'Status', 'Supplier', 'Received by', 'Note'],
+      align: ['left', 'left', 'left', 'left', 'left', 'right', 'right', 'right', 'left', 'left', 'left', 'left'],
+      rows: lines.map(({ g, r }) => [
+        { text: fmtDateTime(r.createdAt), value: r.createdAt ?? '' },
+        g.batchId ? `#${g.batchId}` : '',
+        place(g.destination),
+        oneLine(r.product?.name || ''),
+        oneLine(r.tag?.name || ''),
+        num(r.quantity),
+        money(r.unitCostSnapshot),
+        money(r.lineValueTotal),
+        String(r.paymentStatus || (r.isPaid ? 'PAID' : 'UNPAID')).toUpperCase(),
+        oneLine(r.supplier || ''),
+        oneLine(r.receivedBy?.fullName || ''),
+        oneLine(r.note || ''),
+      ]),
+      footer: lines.length
+        ? ['Total', '', '', '', '', sum(lines, ({ r }) => r.quantity), '', money(sum(lines, ({ r }) => r.lineValueTotal)), '', '', '', '']
+        : null,
+    },
+  ]
 }
 
 /** `moves` adds received, transferred in and sent out columns (the warehouse report). */

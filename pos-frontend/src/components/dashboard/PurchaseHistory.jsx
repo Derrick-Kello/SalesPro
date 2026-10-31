@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import RefreshButton from '../RefreshButton'
 import { useCurrency } from '../../context/CurrencyContext'
 import { useAlert } from '../../context/AlertContext'
+import { useAuth } from '../../context/AuthContext'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
 import { useTableSelection } from '../../hooks/useTableSelection'
 import { LoadingRow } from '../LoadingRow'
@@ -22,18 +23,21 @@ import {
   parseDestValue,
   receiptDestination,
 } from '../../utils/purchaseDestination'
-import { MoreVertical, Search } from 'lucide-react'
+import { MoreVertical, Search, FileDown, FileText } from 'lucide-react'
 import PurchaseEditForm, { lineFromReceipt } from '../purchase/PurchaseEditForm'
-import { fmtDateTime } from '../../utils/dateFormat'
+import { fmtDate, fmtDateTime } from '../../utils/dateFormat'
 import { matchesSearch } from '../../utils/search'
+import { makeMoney, downloadReportCsv, downloadReportPdf } from '../../utils/reportExport'
+import { purchaseReceiptSections } from '../../utils/reportModels'
 
 function closeActionsMenu(e) {
   e.target.closest('details')?.removeAttribute('open')
 }
 
 export default function PurchaseHistory() {
-  const { fmt } = useCurrency()
+  const { fmt, currency } = useCurrency()
   const { showError, showSuccess } = useAlert()
+  const { user } = useAuth()
   const [rows, setRows] = useState([])
   const [warehouses, setWarehouses] = useState([])
   const [branches, setBranches] = useState([])
@@ -51,6 +55,8 @@ export default function PurchaseHistory() {
   const [paymentStatus, setPaymentStatus] = useState('PAID')
   const [savingEdit, setSavingEdit] = useState(false)
   const [savingPayment, setSavingPayment] = useState(false)
+  // The filters behind the rows on screen, so an export describes what it holds
+  const [loadedFilters, setLoadedFilters] = useState({})
 
   async function load(silent) {
     if (!silent) setLoading(true)
@@ -64,6 +70,7 @@ export default function PurchaseHistory() {
     try {
       const list = await api.get(`/purchase/warehouse-receipts${qs}`)
       setRows(Array.isArray(list) ? list : [])
+      setLoadedFilters({ destination, startDate, endDate })
     } catch (err) {
       setRows([])
       showError(err.message || 'Could not load purchase receipts')
@@ -295,11 +302,74 @@ export default function PurchaseHistory() {
 
   const colCount = 11
 
+  function exportList(format) {
+    const money = makeMoney(currency?.code)
+    const f = loadedFilters
+    const dest = parseDestValue(f.destination)
+    const destName = dest?.branchId
+      ? (branches.find(b => b.id === dest.branchId)?.name ?? `Branch #${dest.branchId}`)
+      : dest?.warehouseId
+        ? (warehouses.find(w => w.id === dest.warehouseId)?.name ?? `Warehouse #${dest.warehouseId}`)
+        : 'All'
+    const period = f.startDate || f.endDate
+      ? `${f.startDate ? fmtDate(f.startDate) : 'the start'} to ${f.endDate ? fmtDate(f.endDate) : 'today'}`
+      : 'All dates'
+    const lineCount = filteredGroups.reduce((n, g) => n + g.rows.length, 0)
+    const model = {
+      title: 'Receipt history',
+      filename: 'receipt-history',
+      meta: [
+        `Period: ${period}`,
+        `Destination: ${destName}`,
+        tableSearch.trim() && `Search: ${tableSearch.trim()}`,
+        `Amounts in ${currency?.code || ''}`.trim(),
+        `Exported by: ${user?.fullName || user?.username || '—'}`,
+      ].filter(Boolean),
+      sections: [
+        {
+          kind: 'stats',
+          title: 'Summary',
+          items: [
+            { label: 'Receipts', value: filteredGroups.length },
+            { label: 'Lines', value: lineCount },
+            { label: 'Pieces', value: filteredGroups.reduce((n, g) => n + g.qty, 0) },
+            { label: 'Total value', value: money(filteredGroups.reduce((n, g) => n + g.value, 0)) },
+          ],
+        },
+        ...purchaseReceiptSections(filteredGroups, money, groupPaymentState),
+      ],
+    }
+    if (format === 'csv') downloadReportCsv(model)
+    else downloadReportPdf(model)
+  }
+
   return (
     <div>
       <div className="section-header">
         <div className="section-title"><h2>Purchase history</h2><RefreshButton onRefresh={() => load(true)} /></div>
-        <button type="button" className="btn btn-outline" onClick={applyFilter}>Filter</button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-outline" onClick={applyFilter}>Filter</button>
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            disabled={loading || !filteredGroups.length}
+            title={filteredGroups.length ? 'Download the receipts shown as CSV' : 'Nothing to export'}
+            onClick={() => exportList('csv')}
+          >
+            <FileDown size={15} strokeWidth={2} /> CSV
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            disabled={loading || !filteredGroups.length}
+            title={filteredGroups.length ? 'Download the receipts shown as PDF' : 'Nothing to export'}
+            onClick={() => exportList('pdf')}
+          >
+            <FileText size={15} strokeWidth={2} /> PDF
+          </button>
+        </div>
       </div>
 
       <form

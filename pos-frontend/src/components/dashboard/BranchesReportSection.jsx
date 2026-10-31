@@ -35,6 +35,8 @@ export default function BranchesReportSection({ data, fmt, title }) {
   const sums = data.summaries || []
   const lines = data.productLines || []
   const staff = data.staff || []
+  // Stock figures are for the end of a past end date, or today.
+  const stockWhen = data.stockAsOf ? `on ${fmtDate(data.stockAsOf)}` : 'now'
 
   const hasProductDetail = lines.length > 0
   const [view, setView] = useState('branches')
@@ -129,7 +131,16 @@ export default function BranchesReportSection({ data, fmt, title }) {
       {data.dateFiltered === true && (
         <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14, maxWidth: 720 }}>
           Trading figures filtered from <strong>{data.startDate ?? '…'}</strong> to{' '}
-          <strong>{data.endDate ?? '…'}</strong>. Stock is always the level on hand right now.
+          <strong>{data.endDate ?? '…'}</strong>.{' '}
+          {data.stockAsOf
+            ? <>Stock is as it stood at the end of <strong>{fmtDate(data.stockAsOf)}</strong>, valued at today&apos;s prices.</>
+            : <>Stock is the level on hand right now.</>}
+        </p>
+      )}
+      {data.stockAsOf && num(r.unplaced) > 0 && (
+        <p role="note" style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14, maxWidth: 720 }}>
+          {num(r.unplaced)} pieces were taken off under Inventory without a record, so they cannot be placed on this
+          date and are left out of the figures above.
         </p>
       )}
 
@@ -152,9 +163,9 @@ export default function BranchesReportSection({ data, fmt, title }) {
             value: r.branchesListed ?? sums.length,
             sub: `${r.activeBranches ?? 0} active`,
           },
-          { label: 'Pieces on shelves', value: r.totalPieces ?? 0, sub: `${r.distinctSkus ?? 0} SKU lines` },
+          { label: `Pieces on shelves ${stockWhen}`, value: r.totalPieces ?? 0, sub: `${r.distinctSkus ?? 0} SKU lines` },
           {
-            label: 'Stock value (cost)',
+            label: `Stock value ${stockWhen}`,
             value: fmt(r.totalStockValue ?? 0),
             sub: `Est. profit ${fmt(r.totalEstimatedProfit ?? 0)}`,
           },
@@ -247,10 +258,15 @@ export default function BranchesReportSection({ data, fmt, title }) {
               )}
             </table>
           </div>
-          {filteredSums.some((b) => b.stockNote) && (
+          {!data.stockAsOf && filteredSums.some((b) => b.stockNote) && (
             <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 10, maxWidth: 720 }}>
               {filteredSums.filter((b) => b.stockNote).map((b) => b.branchName).join(', ')} —
               no stock recorded yet. Receive stock via Purchase → Receive or a transfer.
+            </p>
+          )}
+          {data.stockAsOf && filteredSums.some((b) => b.stockNote) && (
+            <p style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 10, maxWidth: 720 }}>
+              {filteredSums.filter((b) => b.stockNote).map((b) => `${b.branchName}: ${b.stockNote}`).join(' ')}
             </p>
           )}
         </>
@@ -379,7 +395,7 @@ export default function BranchesReportSection({ data, fmt, title }) {
             ]}
             style={{ marginBottom: 8 }}
           />
-          <h3 style={{ margin: '18px 0 12px', fontSize: 15, fontWeight: 700 }}>Stock standing now</h3>
+          <h3 style={{ margin: '18px 0 12px', fontSize: 15, fontWeight: 700 }}>Stock {stockWhen}</h3>
           <ReportStats
             items={[
               { label: 'SKU lines', value: num(r.distinctSkus) },
