@@ -6,6 +6,46 @@ import type { BranchSummary, OrderResponse, Product } from "./types";
 
 const BACKEND =
 	(process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:3000/api").replace(/\/$/, "");
+// Optional second backend on the same database, used while the primary is down.
+const FALLBACK = (process.env.NEXT_PUBLIC_BACKEND_FALLBACK_URL || "").replace(/\/$/, "");
+
+// Once the primary fails, stay on the fallback for a while so every request
+// doesn't wait on a dead server first.
+const PRIMARY_COOLDOWN_MS = 2 * 60 * 1000;
+let primaryDownUntil = 0;
+
+// 502/503 mean the platform answered for an app that is down or restarting.
+// 504 can mean the app is still working on the request, so only reads move on.
+function isGatewayFailure(method: string, status: number) {
+	return status === 502 || status === 503 || (method === "GET" && status === 504);
+}
+
+// Tries the primary then the fallback (or the reverse during the cooldown).
+// Throws only if the last backend tried could not be reached at all.
+async function send(path: string, init: RequestInit): Promise<Response> {
+	const method = init.method || "GET";
+	const bases = !FALLBACK
+		? [BACKEND]
+		: Date.now() < primaryDownUntil
+			? [FALLBACK, BACKEND]
+			: [BACKEND, FALLBACK];
+
+	let res: Response | undefined;
+	for (const [i, base] of bases.entries()) {
+		const isLast = i === bases.length - 1;
+		try {
+			res = await fetch(`${base}${path}`, init);
+		} catch (err) {
+			if (base === BACKEND) primaryDownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
+			if (isLast) throw err;
+			continue;
+		}
+		const down = isGatewayFailure(method, res.status);
+		if (base === BACKEND) primaryDownUntil = down ? Date.now() + PRIMARY_COOLDOWN_MS : 0;
+		if (!down) return res;
+	}
+	return res as Response;
+}
 
 interface FetchOpts {
 	cache?: RequestCache;
@@ -23,7 +63,7 @@ async function getJson<T>(path: string, opts: FetchOpts = {}): Promise<T> {
 	if (revalidate != null) init.next = { revalidate };
 	else init.cache = cache;
 
-	const res = await fetch(`${BACKEND}${path}`, init);
+	const res = await send(path, init);
 	if (!res.ok) {
 		const txt = await res.text().catch(() => "");
 		throw new Error(`API ${res.status}: ${txt || res.statusText}`);
@@ -32,7 +72,7 @@ async function getJson<T>(path: string, opts: FetchOpts = {}): Promise<T> {
 }
 
 async function postJson<T>(path: string, body: unknown): Promise<T> {
-	const res = await fetch(`${BACKEND}${path}`, {
+	const res = await send(path, {
 		method: "POST",
 		headers: { "Content-Type": "application/json", Accept: "application/json" },
 		body: JSON.stringify(body),

@@ -1,9 +1,48 @@
 // Central API helper - all requests go through here.
 // Change VITE_API_URL in .env to point to a different backend.
+// Set VITE_API_FALLBACK_URL to a second backend on the same database; requests
+// go there while the primary is down.
 
 import { reportReachable, reportUnreachable } from '../offline/connectivity'
 
 export const API_BASE = import.meta.env.VITE_API_URL || '/api'
+const FALLBACK_BASE = import.meta.env.VITE_API_FALLBACK_URL || ''
+
+// Once the primary fails, stay on the fallback for a while so every request
+// doesn't wait on a dead server first.
+const PRIMARY_COOLDOWN_MS = 2 * 60 * 1000
+let primaryDownUntil = 0
+
+// 502/503 mean the platform answered for an app that is down or restarting.
+// 504 can mean the app is still working on the request, so only reads move on.
+function isGatewayFailure(method, status) {
+  return status === 502 || status === 503 || (method === 'GET' && status === 504)
+}
+
+// Tries the primary then the fallback (or the reverse during the cooldown).
+// Throws only if the last backend tried could not be reached at all.
+async function send(method, path, init) {
+  const bases = !FALLBACK_BASE
+    ? [API_BASE]
+    : Date.now() < primaryDownUntil
+      ? [FALLBACK_BASE, API_BASE]
+      : [API_BASE, FALLBACK_BASE]
+
+  for (const [i, base] of bases.entries()) {
+    const isLast = i === bases.length - 1
+    let res
+    try {
+      res = await fetch(`${base}${path}`, init)
+    } catch (err) {
+      if (base === API_BASE) primaryDownUntil = Date.now() + PRIMARY_COOLDOWN_MS
+      if (isLast) throw err
+      continue
+    }
+    const down = isGatewayFailure(method, res.status)
+    if (base === API_BASE) primaryDownUntil = down ? Date.now() + PRIMARY_COOLDOWN_MS : 0
+    if (!down || isLast) return res
+  }
+}
 
 /** Thrown when the server could not be reached at all (vs. rejecting the request). */
 export class NetworkError extends Error {
@@ -40,7 +79,7 @@ async function request(method, path, body, _retries = 0) {
 
   let res
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await send(method, path, {
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
