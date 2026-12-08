@@ -109,7 +109,7 @@ export default function Transfers() {
   const [saving, saveError, runSave, setSaveError] = useAsync()
   const [detailGroup, setDetailGroup]   = useState(null)
   const [editGroup, setEditGroup]       = useState(null)
-  const [editForm, setEditForm]         = useState({ lines: [], note: '', changeDate: false, transferDate: '' })
+  const [editForm, setEditForm]         = useState({ ...EMPTY, lines: [], note: '', changeDate: false, transferDate: '' })
   const [editSaving, editError, runEdit, setEditError] = useAsync()
   const [statusFilter, setStatusFilter] = useState('')
   const [receiveGroup, setReceiveGroup] = useState(null)
@@ -459,6 +459,13 @@ export default function Transfers() {
     setEditForm({
       lines: g.lines.map((t) => ({ id: t.id, quantity: String(t.quantity), original: t.quantity })),
       note: g.first.note || '',
+      // where it came from and went, editable like on a new transfer
+      fromType: g.first.fromWarehouseId ? 'warehouse' : 'branch',
+      fromBranchId: g.first.fromBranchId ? String(g.first.fromBranchId) : '',
+      fromWarehouseId: g.first.fromWarehouseId ? String(g.first.fromWarehouseId) : '',
+      toType: g.first.toWarehouseId ? 'warehouse' : 'branch',
+      toBranchId: g.first.toBranchId ? String(g.first.toBranchId) : '',
+      toWarehouseId: g.first.toWarehouseId ? String(g.first.toWarehouseId) : '',
       changeDate: false,
       transferDate: toDatetimeLocalValue(new Date(g.first.createdAt)),
     })
@@ -478,11 +485,20 @@ export default function Transfers() {
     const dated = canBackdate && editForm.changeDate
     if (dated && !editForm.transferDate) { setEditError('Choose the date the transfer happened'); return }
     if (dated && new Date(editForm.transferDate) > new Date()) { setEditError('The transfer date cannot be in the future'); return }
+    const e = editForm
+    const fromId = e.fromType === 'branch' ? e.fromBranchId : e.fromWarehouseId
+    const toId = e.toType === 'branch' ? e.toBranchId : e.toWarehouseId
+    if (!fromId || !toId) { setEditError('Choose where the transfer came from and where it went'); return }
+    if (e.fromType === e.toType && fromId === toId) { setEditError('Source and destination must be different'); return }
 
     await runEdit(async () => {
       await api.patch('/transfers/bulk-edit', {
         lines: editForm.lines.map((l) => ({ id: l.id, quantity: parseInt(l.quantity, 10) })),
         note: editForm.note,
+        fromBranchId:    e.fromType === 'branch' ? parseInt(e.fromBranchId, 10) : null,
+        fromWarehouseId: e.fromType === 'warehouse' ? parseInt(e.fromWarehouseId, 10) : null,
+        toBranchId:      e.toType === 'branch' ? parseInt(e.toBranchId, 10) : null,
+        toWarehouseId:   e.toType === 'warehouse' ? parseInt(e.toWarehouseId, 10) : null,
         ...(dated ? { transferDate: new Date(editForm.transferDate).toISOString() } : {}),
       })
       setEditGroup(null)
@@ -814,6 +830,36 @@ export default function Transfers() {
                 ? 'This transfer is still waiting for the receiver. Changing a quantity takes more from, or returns the difference to, the source.'
                 : 'Changing a quantity moves only the difference: more takes extra stock from the source, less sends it back from the destination.'}
           </p>
+
+          {/* Locked with the counts once the receiver confirms: the stock has been signed for there. */}
+          <fieldset disabled={editSaving || editGroup.confirmed} style={{ border: 0, padding: 0, margin: '0 0 16px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 10, alignItems: 'flex-start' }}>
+              <LocationSelector
+                label="From"
+                type={editForm.fromType}
+                onTypeChange={(v) => setEditForm((p) => ({ ...p, fromType: v }))}
+                branchValue={editForm.fromBranchId}
+                onBranchChange={(v) => setEditForm((p) => ({ ...p, fromBranchId: v }))}
+                warehouseValue={editForm.fromWarehouseId}
+                onWarehouseChange={(v) => setEditForm((p) => ({ ...p, fromWarehouseId: v }))}
+                branches={branches}
+                warehouses={warehouses}
+              />
+              <ArrowRight size={18} color="var(--text-muted)" style={{ marginTop: 44 }} />
+              <LocationSelector
+                label="To"
+                type={editForm.toType}
+                onTypeChange={(v) => setEditForm((p) => ({ ...p, toType: v }))}
+                branchValue={editForm.toBranchId}
+                onBranchChange={(v) => setEditForm((p) => ({ ...p, toBranchId: v }))}
+                warehouseValue={editForm.toWarehouseId}
+                onWarehouseChange={(v) => setEditForm((p) => ({ ...p, toWarehouseId: v }))}
+                branches={branches}
+                warehouses={warehouses}
+                excludeBranchId={editForm.fromType === 'branch' ? editForm.fromBranchId : ''}
+              />
+            </div>
+          </fieldset>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
             {editForm.lines.map((l) => {

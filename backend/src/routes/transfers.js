@@ -491,10 +491,70 @@ router.post("/bulk", checkPermission("transfers.create"), async (req, res) => {
 
 /**
  * Edit recorded transfers in one go (a single transfer or every line of a
- * multi-product one). Body: { lines: [{ id, quantity }], note?, transferDate? }.
- * `note` and `transferDate` apply to every listed line; a date needs
- * "transfers.backdate". Stock follows the quantity change; all or nothing.
+ * multi-product one). Body: { lines: [{ id, quantity }], note?, transferDate?,
+ * fromBranchId | fromWarehouseId, toBranchId | toWarehouseId }.
+ * `note`, `transferDate` and the locations apply to every listed line; a date needs
+ * "transfers.backdate". Stock follows quantity and location changes; all or nothing.
  */
+/**
+ * Point a recorded transfer at a different source and/or destination (branch or warehouse) and move
+ * the stock to match: the units go back to the old source and come out of the new one; if they had
+ * already arrived, they leave the old destination for the new one. A pending transfer has nothing at
+ * its destination yet, so only the record changes there. A transfer the receiver confirmed is locked,
+ * like its quantity. Returns the fields to save, or null when nothing moved.
+ */
+async function relocateTransfer(tx, transfer, loc) {
+  const name = transfer.product?.name || `product #${transfer.productId}`;
+  const pid = transfer.productId;
+  const qty = transfer.quantity;
+  const same = (a, b) => a.kind === b.kind && a.id === b.id;
+  const oldFrom = sourceOf(transfer);
+  const oldTo = destinationOf(transfer);
+  const newFrom = loc.hasFromWh ? { kind: "warehouse", id: loc.fromWh } : { kind: "branch", id: loc.fromBr };
+  const newTo = loc.hasToWh ? { kind: "warehouse", id: loc.toWh } : { kind: "branch", id: loc.toBr };
+  if (same(oldFrom, newFrom) && same(oldTo, newTo)) return null;
+
+  if (transfer.receivedById != null) {
+    throw new ClientTransferError({
+      message: `${name} was already confirmed by the receiving branch. Delete the transfer and send it again to change where it went.`,
+    });
+  }
+
+  if (!same(oldFrom, newFrom)) {
+    await changeStock(tx, oldFrom, pid, qty); // back to where it really came from first
+    const available = await stockAt(tx, newFrom, pid);
+    if (available < qty) {
+      throw new ClientTransferError({
+        message: `Not enough stock of ${name} at the new source. Needed: ${qty}, available: ${available}.`,
+      });
+    }
+    await changeStock(tx, newFrom, pid, -qty);
+  }
+
+  if (!same(oldTo, newTo) && transfer.status !== receipt.PENDING) {
+    const held = await stockAt(tx, oldTo, pid);
+    if (held < qty) {
+      throw new ClientTransferError({
+        message: `${name}: the old destination now holds only ${held} of the ${qty} transferred, so the transfer can't be moved. Adjust its stock first.`,
+      });
+    }
+    await changeStock(tx, oldTo, pid, -qty);
+    await addToDestination(
+      tx,
+      { toBranchId: newTo.kind === "branch" ? newTo.id : null, toWarehouseId: newTo.kind === "warehouse" ? newTo.id : null },
+      pid,
+      qty
+    );
+  }
+
+  return {
+    fromBranchId: loc.hasFromBr ? loc.fromBr : null,
+    fromWarehouseId: loc.hasFromWh ? loc.fromWh : null,
+    toBranchId: loc.hasToBr ? loc.toBr : null,
+    toWarehouseId: loc.hasToWh ? loc.toWh : null,
+  };
+}
+
 router.patch("/bulk-edit", checkPermission("transfers.edit"), async (req, res) => {
   const lines = Array.isArray(req.body?.lines) ? req.body.lines : [];
   if (!lines.length) {
@@ -503,6 +563,8 @@ router.patch("/bulk-edit", checkPermission("transfers.edit"), async (req, res) =
 
   try {
     const createdAt = await resolveTransferDate(req);
+    const LOCATION_KEYS = ["fromBranchId", "fromWarehouseId", "toBranchId", "toWarehouseId"];
+    const locations = LOCATION_KEYS.some((k) => req.body[k] !== undefined) ? parseTransferLocations(req.body) : null;
     const hasNote = req.body.note !== undefined;
     const note = hasNote ? String(req.body.note ?? "").trim() || null : undefined;
 
@@ -532,6 +594,11 @@ router.patch("/bulk-edit", checkPermission("transfers.edit"), async (req, res) =
             data.quantity = qty;
             data.totalValue = (transfer.costPrice || 0) * qty;
           }
+          if (locations) {
+            // after any quantity change, so the new quantity is what moves
+            const moved = await relocateTransfer(tx, { ...transfer, quantity: data.quantity ?? transfer.quantity }, locations);
+            if (moved) Object.assign(data, moved);
+          }
           if (hasNote) data.note = note;
           if (createdAt) data.createdAt = createdAt;
 
@@ -542,6 +609,7 @@ router.patch("/bulk-edit", checkPermission("transfers.edit"), async (req, res) =
               : transfer
           );
           out[out.length - 1].previousQuantity = transfer.quantity;
+          out[out.length - 1].previousPlaces = { from: sourceOf(transfer), to: destinationOf(transfer) };
         }
         return out;
       },
@@ -556,6 +624,15 @@ router.patch("/bulk-edit", checkPermission("transfers.edit"), async (req, res) =
       entityId: updated.map((t) => t.id).join(","),
       details: {
         lines: updated.map((t) => ({ id: t.id, from: t.previousQuantity, to: t.quantity })),
+        ...(locations
+          ? {
+              moved: updated.map((t) => ({
+                id: t.id,
+                before: t.previousPlaces,
+                after: { from: sourceOf(t), to: destinationOf(t) },
+              })),
+            }
+          : {}),
         ...(hasNote ? { note } : {}),
         ...(createdAt ? { backdatedTo: createdAt.toISOString() } : {}),
       },
@@ -802,3 +879,4 @@ router.delete("/:id", checkPermission("transfers.delete"), async (req, res) => {
 });
 
 module.exports = router;
+module.exports.relocateTransfer = relocateTransfer; // for tests
