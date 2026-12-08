@@ -1,23 +1,12 @@
 {
-  "version": 1,
+  "version": 2,
   "skills": {
-    "design-taste-frontend": {
-      "source": "Leonxlnx/taste-skill",
-      "sourceType": "github",
-      "skillPath": "skills/taste-skill/SKILL.md",
-      "computedHash": "6ac8ba6089dcbc303744a507a4587113c5d845ca2f658b3ce2b0b5eab108fb0d"
-    },
     "eas-simulator": {
       "source": "expo/skills",
+      "commit": "8f2b6c0c65533e695243aa401eaa1cb6f1fe86c2",
       "sourceType": "github",
       "skillPath": "plugins/expo/skills/eas-simulator/SKILL.md",
-      "computedHash": "9b3012124984966c72c661a34e64799862219fd7a9029171c616077fc380db13"
-    },
-    "pdf-reader": {
-      "source": "rightnow-ai/openfang",
-      "sourceType": "github",
-      "skillPath": "crates/openfang-skills/bundled/pdf-reader/SKILL.md",
-      "computedHash": "a71592684d67027fd21654898f58430158929faa2c1be552fb5b2b079bcab80a"
+      "computedHash": "e7699994bbd486889d5a840688da31de1d58e89b49e5d745187a8c8d90002237"
     }
   }
 }
