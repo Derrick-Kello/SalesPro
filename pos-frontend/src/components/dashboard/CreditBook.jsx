@@ -230,79 +230,125 @@ export default function CreditBook() {
 
       <ReportSearch value={search} onChange={setSearch} placeholder="Search customer, phone or item" />
 
-      <div className="table-wrap">
-        <table>
+      <div className="table-container">
+        <table className="data-table">
           <thead>
             <tr>
-              <th>Customer</th><th>Branch</th><th style={{ textAlign: 'right' }}>Open sales</th>
-              <th style={{ textAlign: 'right' }}>Items</th><th style={{ textAlign: 'right' }}>Deposit</th>
-              <th style={{ textAlign: 'right' }}>Owed</th><th>Since</th><th>Last payment</th><th></th>
+              <th>Customer</th>
+              <th>Branch</th>
+              <th style={{ textAlign: 'right' }}>Open sales</th>
+              <th style={{ textAlign: 'right' }}>Items</th>
+              <th style={{ textAlign: 'right' }}>Deposit</th>
+              <th style={{ textAlign: 'right' }}>Owed</th>
+              <th>Since</th>
+              <th>Last payment</th>
+              <th style={{ width: 48 }}></th>
             </tr>
           </thead>
           <tbody>
             {loading && <LoadingRow cols={9} />}
             {!loading && !shown.length && (
-              <tr><td colSpan={9} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No one owes anything.</td></tr>
+              <tr><td colSpan={9} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '32px 16px' }}>No one owes anything for these filters.</td></tr>
             )}
             {!loading && shown.map((c) => (
-              <tr key={c.key}>
-                <td style={{ fontWeight: 600 }}>
-                  {c.customer?.name ?? 'No customer'}
-                  {c.customer?.phone && <div style={{ fontWeight: 400, fontSize: 12, color: 'var(--text-muted)' }}>{c.customer.phone}</div>}
+              <tr key={c.key} onClick={() => setOpenKey(c.key)} style={{ cursor: 'pointer' }}>
+                <td>
+                  <div style={{ fontWeight: 600 }}>{c.customer?.name ?? 'No customer'}</div>
+                  {c.customer?.phone && <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{c.customer.phone}</div>}
                 </td>
-                <td style={{ fontSize: 13 }}>{[...c.branches].join(', ') || '—'}</td>
+                <td>{[...c.branches].join(', ') || '—'}</td>
                 <td style={{ textAlign: 'right' }}>{c.sales.length}</td>
                 <td style={{ textAlign: 'right' }}>{c.items}</td>
-                <td style={{ textAlign: 'right' }}>{fmt(c.deposit)}</td>
-                <td style={{ textAlign: 'right', fontWeight: 700 }}>{fmt(c.owed)}</td>
-                <td style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{fmtDateTime(c.since)}</td>
-                <td style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{c.lastPaid ? fmtDateTime(c.lastPaid) : '—'}</td>
+                <td style={{ textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>{fmt(c.deposit)}</td>
+                <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  <span className="badge badge-warning" style={{ fontWeight: 700 }}>{fmt(c.owed)}</span>
+                </td>
+                <td style={{ whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>{fmtDateTime(c.since)}</td>
+                <td style={{ whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>{c.lastPaid ? fmtDateTime(c.lastPaid) : '—'}</td>
                 <td>
-                  <button className="icon-btn" title="View items and payments" aria-label="View items and payments" onClick={() => setOpenKey(c.key)}>
+                  <button className="icon-btn" title="View items and payments" aria-label={`View ${c.customer?.name ?? 'customer'}'s items and payments`}
+                    onClick={(e) => { e.stopPropagation(); setOpenKey(c.key) }}>
                     <Eye size={15} strokeWidth={2} />
                   </button>
                 </td>
               </tr>
             ))}
           </tbody>
+          {!loading && shown.length > 0 && (
+            <tfoot>
+              <tr style={{ background: 'var(--surface2)', fontWeight: 700 }}>
+                <td colSpan={3} style={{ padding: '12px 16px' }}>Total, {shown.length} customer(s)</td>
+                <td style={{ textAlign: 'right', padding: '12px 16px' }}>{totals.items}</td>
+                <td style={{ textAlign: 'right', padding: '12px 16px', whiteSpace: 'nowrap' }}>{fmt(totals.deposit)}</td>
+                <td style={{ textAlign: 'right', padding: '12px 16px', whiteSpace: 'nowrap' }}>{fmt(totalOwed)}</td>
+                <td colSpan={3}></td>
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
 
       {open && !paying && (
         <Modal size="lg" title={`${open.customer?.name ?? 'No customer'}, owes ${fmt(open.owed)}`} onClose={() => setOpenKey(null)}
           footer={<button className="btn btn-primary" onClick={() => setOpenKey(null)}>Close</button>}>
+          {open.customer?.phone && <p className="modal-subtitle">{open.customer.phone}</p>}
           {open.sales.map((s) => (
-            <div key={s.id} className="card" style={{ padding: 14, marginBottom: 12, border: '1px solid var(--border)', borderRadius: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                <strong>Sale #{s.id}</strong>
-                <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                  {fmtDateTime(s.openedAt)}{s.branch?.name ? ` · ${s.branch.name}` : ''}{s.user?.fullName ? ` · by ${s.user.fullName}` : ''}
-                </span>
+            <div key={s.id} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div>
+                  <strong style={{ fontSize: 15 }}>Sale #{s.id}</strong>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                    {fmtDateTime(s.openedAt)}{s.branch?.name ? ` · ${s.branch.name}` : ''}{s.user?.fullName ? ` · by ${s.user.fullName}` : ''}
+                  </div>
+                </div>
+                {can('sales.record_payment') && (
+                  <button className="btn btn-primary btn-sm" onClick={() => { setPaying(s); setAmount(''); setMethod('CASH') }}>
+                    Record payment
+                  </button>
+                )}
               </div>
-              <table style={{ width: '100%', fontSize: 13 }}>
+
+              <table className="report-table">
+                <thead>
+                  <tr><th>Item</th><th style={{ textAlign: 'right' }}>Qty</th><th style={{ textAlign: 'right' }}>Price</th><th style={{ textAlign: 'right' }}>Total</th></tr>
+                </thead>
                 <tbody>
                   {s.saleItems.map((i) => (
-                    <tr key={i.id}><td>{itemName(i)} × {i.quantity}</td><td style={{ textAlign: 'right' }}>{fmt(i.subtotal)}</td></tr>
+                    <tr key={i.id}>
+                      <td>{itemName(i)}</td>
+                      <td style={{ textAlign: 'right' }}>{i.quantity}</td>
+                      <td style={{ textAlign: 'right' }}>{fmt(i.unitPrice)}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(i.subtotal)}</td>
+                    </tr>
                   ))}
-                  <tr><td>Total</td><td style={{ textAlign: 'right' }}>{fmt(s.grandTotal)}</td></tr>
-                  <tr><td>Deposit</td><td style={{ textAlign: 'right' }}>{fmt(s.paidToDate)}</td></tr>
-                  <tr><td><strong>Owed</strong></td><td style={{ textAlign: 'right' }}><strong>{fmt(s.balanceDue)}</strong></td></tr>
                 </tbody>
               </table>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10, marginTop: 14 }}>
+                {[['Total', s.grandTotal], ['Deposit', s.paidToDate], ['Owed', s.balanceDue]].map(([label, v]) => (
+                  <div key={label} style={{ background: 'var(--surface2)', borderRadius: 'var(--radius)', padding: '10px 12px' }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: 'var(--text-muted)' }}>{label}</div>
+                    <div style={{ fontSize: 16, fontWeight: 700, marginTop: 2, color: label === 'Owed' ? 'var(--warning)' : undefined }}>{fmt(v)}</div>
+                  </div>
+                ))}
+              </div>
+
               {s.creditPayments?.length > 0 && (
-                <div style={{ marginTop: 10, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                  <div style={{ fontWeight: 600, marginBottom: 4 }}>Payments</div>
-                  {s.creditPayments.map((p) => (
-                    <div key={p.id}>
-                      {fmtDateTime(p.createdAt)} · {fmt(p.amount)} · {p.method.replace(/_/g, ' ').toLowerCase()}{p.user?.fullName ? ` · ${p.user.fullName}` : ''}
-                    </div>
-                  ))}
-                </div>
-              )}
-              {can('sales.record_payment') && (
-                <button className="btn btn-primary btn-sm" style={{ marginTop: 10 }} onClick={() => { setPaying(s); setAmount(''); setMethod('CASH') }}>
-                  Record payment
-                </button>
+                <table className="report-table">
+                  <thead>
+                    <tr><th>Paid on</th><th>Method</th><th>Taken by</th><th style={{ textAlign: 'right' }}>Amount</th></tr>
+                  </thead>
+                  <tbody>
+                    {s.creditPayments.map((p) => (
+                      <tr key={p.id}>
+                        <td style={{ whiteSpace: 'nowrap' }}>{fmtDateTime(p.createdAt)}</td>
+                        <td style={{ textTransform: 'capitalize' }}>{p.method.replace(/_/g, ' ').toLowerCase()}</td>
+                        <td>{p.user?.fullName ?? '—'}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(p.amount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
             </div>
           ))}
