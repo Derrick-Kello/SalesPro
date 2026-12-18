@@ -171,7 +171,8 @@ router.get("/credit-book", checkPermission("sales.view"), async (req, res) => {
         branch: { select: { name: true } },
         user: { select: { fullName: true } },
         payment: true,
-        saleItems: { include: { product: { select: { id: true, name: true } }, tag: { select: { name: true } } } },
+        // Cost fields are stripped for non-admins by augmentSaleJson.
+        saleItems: { include: { product: { select: { id: true, name: true, costPrice: true, costPriceExpenses: true } }, tag: { select: { name: true } } } },
         creditPayments: { include: { user: { select: { fullName: true } } }, orderBy: { createdAt: "asc" } },
       },
       orderBy: { createdAt: "asc" },

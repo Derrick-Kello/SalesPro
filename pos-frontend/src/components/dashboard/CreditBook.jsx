@@ -1,20 +1,24 @@
 import { useEffect, useMemo, useState } from 'react'
-import { FileDown, FileText, Eye, Search } from 'lucide-react'
+import { FileDown, FileText, Eye } from 'lucide-react'
 import { api } from '../../api/client'
 import RefreshButton from '../RefreshButton'
 import Modal from '../Modal'
 import { LoadingRow } from '../LoadingRow'
+import DateRangeFilter from '../DateRangeFilter'
+import { ReportStats, ReportSearch } from './reportUi'
 import { useBranch } from '../../context/BranchContext'
 import { useCurrency } from '../../context/CurrencyContext'
 import { useAlert } from '../../context/AlertContext'
 import { useAuth } from '../../context/AuthContext'
 import { usePermissions } from '../../context/PermissionContext'
 import { useTabRefresh } from '../../hooks/useTabRefresh'
-import { fmtDateTime } from '../../utils/dateFormat'
+import { fmtDate, fmtDateTime } from '../../utils/dateFormat'
 import { matchesSearch } from '../../utils/search'
 import { makeMoney, downloadReportCsv, downloadReportPdf } from '../../utils/reportExport'
 
 const METHODS = [['CASH', 'Cash'], ['MOBILE_MONEY', 'Mobile money'], ['CARD', 'Card']]
+// Cost per unit, the same way the P&L counts it. Undefined when the viewer may not see cost.
+const unitCost = (i) => (i.product?.costPrice == null ? undefined : (i.product.costPrice || 0) + (i.product.costPriceExpenses || 0))
 const itemName = (i) => `${i.product?.name ?? `Product #${i.productId}`}${i.tag?.name ? ` (${i.tag.name})` : ''}`
 
 /**
@@ -31,6 +35,10 @@ export default function CreditBook() {
   const [sales, setSales] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  const [branches, setBranches] = useState([])
+  const [branchId, setBranchId] = useState(selectedBranchId ? String(selectedBranchId) : '')
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
   const [openKey, setOpenKey] = useState(null)
   const [paying, setPaying] = useState(null) // credit sale being paid
   const [amount, setAmount] = useState('')
@@ -40,7 +48,7 @@ export default function CreditBook() {
   async function load(silent) {
     if (!silent) setLoading(true)
     try {
-      const qs = selectedBranchId ? `?branchId=${selectedBranchId}` : ''
+      const qs = branchId ? `?branchId=${branchId}` : ''
       setSales(await api.get(`/sales/credit-book${qs}`))
     } catch (e) {
       showError(e.message || 'Could not load partially paid sales')
@@ -48,12 +56,21 @@ export default function CreditBook() {
       if (!silent) setLoading(false)
     }
   }
-  useEffect(() => { load() }, [selectedBranchId])
+  useEffect(() => { load() }, [branchId])
+  useEffect(() => { setBranchId(selectedBranchId ? String(selectedBranchId) : '') }, [selectedBranchId])
+  useEffect(() => {
+    api.get('/branches?assignedOnly=true').then((b) => setBranches(Array.isArray(b) ? b : [])).catch(() => {})
+  }, [])
   useTabRefresh('sales-credit', () => load(true))
 
   const customers = useMemo(() => {
+    // Dates filter on the day the goods went out on credit.
+    const from = startDate ? new Date(`${startDate}T00:00:00`) : null
+    const to = endDate ? new Date(`${endDate}T23:59:59.999`) : null
     const map = new Map()
     for (const s of sales) {
+      const at = new Date(s.openedAt)
+      if ((from && at < from) || (to && at > to)) continue
       const key = s.customerId ?? 'none'
       if (!map.has(key)) {
         map.set(key, { key, customer: s.customer, sales: [], branches: new Set(), items: 0, deposit: 0, owed: 0, since: s.openedAt, lastPaid: null })
@@ -69,7 +86,7 @@ export default function CreditBook() {
       if (last && (!c.lastPaid || new Date(last) > new Date(c.lastPaid))) c.lastPaid = last
     }
     return [...map.values()].sort((a, b) => b.owed - a.owed)
-  }, [sales])
+  }, [sales, startDate, endDate])
 
   const shown = useMemo(() => {
     const q = search.trim()
@@ -82,6 +99,34 @@ export default function CreditBook() {
 
   const open = customers.find((c) => c.key === openKey)
   const totalOwed = shown.reduce((n, c) => n + c.owed, 0)
+  const shownSales = shown.flatMap((c) => c.sales)
+  const shownItems = shownSales.flatMap((s) => s.saleItems)
+  const totals = {
+    value: shownSales.reduce((n, s) => n + (s.grandTotal || 0), 0),
+    deposit: shown.reduce((n, c) => n + c.deposit, 0),
+    items: shown.reduce((n, c) => n + c.items, 0),
+    // Null when cost is hidden from this viewer.
+    cost: shownItems.some((i) => unitCost(i) === undefined)
+      ? null
+      : shownItems.reduce((n, i) => n + i.quantity * unitCost(i), 0),
+  }
+  const profit = totals.cost == null ? null : totals.value - totals.cost
+  const branchName = branches.find((b) => String(b.id) === branchId)?.name
+  const period = startDate || endDate
+    ? `${startDate ? fmtDate(startDate) : 'the start'} to ${endDate ? fmtDate(endDate) : 'today'}`
+    : 'All dates'
+  const stats = [
+    { label: 'Owed', value: fmt(totalOwed), sub: `${shown.length} customer(s), ${shownSales.length} sale(s)`, tone: 'warning' },
+    { label: 'Deposits held', value: fmt(totals.deposit), sub: 'Paid, not yet enough for a whole item' },
+    { label: 'Value on credit', value: fmt(totals.value), sub: `${totals.items} item(s)` },
+    totals.cost != null && { label: 'Estimated cost', value: fmt(totals.cost), sub: 'Cost price plus cost expenses' },
+    profit != null && {
+      label: 'Profit once settled',
+      value: fmt(profit),
+      sub: totals.value > 0 ? `${((profit / totals.value) * 100).toFixed(1)}% margin, estimated` : 'Estimated',
+      tone: profit >= 0 ? 'success' : undefined,
+    },
+  ]
 
   async function recordPayment() {
     const n = parseFloat(amount)
@@ -109,11 +154,18 @@ export default function CreditBook() {
       title: 'Partially paid',
       filename: 'partially-paid',
       meta: [
+        `Opened: ${period}`,
+        `Branch: ${branchName ?? 'All'}`,
         search.trim() && `Search: ${search.trim()}`,
         `Amounts in ${currency?.code || ''}`.trim(),
         `Exported by: ${user?.fullName || user?.username || '—'}`,
       ].filter(Boolean),
       sections: [
+        {
+          kind: 'stats',
+          title: 'Summary',
+          items: stats.filter(Boolean).map((st) => ({ label: st.label, value: st.value })),
+        },
         {
           kind: 'table',
           title: 'Customers',
@@ -156,13 +208,27 @@ export default function CreditBook() {
 
       <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: '0 0 12px' }}>
         Items taken on credit. Once money covers an item in full, it leaves this list and counts in that day's sales.
-        Total owed: <strong>{fmt(totalOwed)}</strong>
       </p>
 
-      <div className="search-input-wrap" style={{ position: 'relative', maxWidth: 360, marginBottom: 12 }}>
-        <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search customer, phone or item" style={{ paddingLeft: 32 }} aria-label="Search partially paid" />
+      <div className="date-filters" style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        {branches.length > 1 && (
+          <select value={branchId} onChange={(e) => setBranchId(e.target.value)} style={{ minWidth: 160 }} aria-label="Branch">
+            <option value="">All branches</option>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        )}
+        <DateRangeFilter
+          startDate={startDate}
+          endDate={endDate}
+          onStartChange={setStartDate}
+          onEndChange={setEndDate}
+          onChange={(st, en) => { setStartDate(st); setEndDate(en) }}
+        />
       </div>
+
+      {!loading && <ReportStats items={stats} />}
+
+      <ReportSearch value={search} onChange={setSearch} placeholder="Search customer, phone or item" />
 
       <div className="table-wrap">
         <table>
