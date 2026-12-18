@@ -7,7 +7,7 @@ const prisma = require("../prisma/client");
 const { shippingAccount, roundMoney } = require("./finance");
 
 /** Sales whose shipping counts: the same invoiced statuses the P&L uses. */
-const COUNTED_SALE_STATUSES = ["COMPLETED", "PARTIALLY_PAID"];
+const COUNTED_SALE_STATUSES = ["COMPLETED"];
 
 function dateClause(field, startDate, endDate) {
   if (!startDate && !endDate) return {};

@@ -13,12 +13,12 @@ function endOfDay(value) {
 
 /**
  * Overhead collected, expenses and balance per branch. Sales follow the P&L
- * rules (completed or partial checkouts by `createdAt`); expenses use their
+ * rules (completed sales by `createdAt`, open credit excluded); expenses use their
  * `date`. `branchIds` null means every branch. Sales or expenses with no branch get a
  * "No branch" row so the totals still add up.
  */
 async function branchOverheadBalances({ startDate, endDate, branchIds = null }) {
-  const salePreds = [`s.status IN ('COMPLETED','PARTIALLY_PAID')`];
+  const salePreds = [`s.status = 'COMPLETED'`];
   const expensePreds = [];
   const saleBinds = [];
   const expenseBinds = [];

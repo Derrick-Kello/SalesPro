@@ -47,9 +47,9 @@ function prismaExpenseDateClause(startDate, endDate) {
   return { date };
 }
 
-/** Invoiced sales = full or partial checkout (COGS/discount/shipping totals; inventory already moved). */
+/** Sales = items paid for in full (COGS/discount/shipping totals). Open credit stays out until paid. */
 function profitLossRevenueSalePredicates(startDate, endDate, branchIds) {
-  const predicates = [`s.status IN ('COMPLETED','PARTIALLY_PAID')`];
+  const predicates = [`s.status = 'COMPLETED'`];
   const binds = [];
   let p = 1;
   if (startDate) {
@@ -391,7 +391,7 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
     const expenseDateClause = prismaExpenseDateClause(startDate, endDate);
 
     const saleWhereInvoiced = {
-      status: { in: ["COMPLETED", "PARTIALLY_PAID"] },
+      status: "COMPLETED",
       ...saleBranch,
       ...saleDateClause,
     };
@@ -441,7 +441,7 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
       prisma.payment.aggregate({
         where: {
           sale: {
-            status: { in: ["COMPLETED", "PARTIALLY_PAID"] },
+            status: "COMPLETED",
             ...saleBranch,
             ...saleDateClause,
           },
@@ -553,7 +553,7 @@ router.get("/profit-loss", authenticate, authorize("ADMIN", "BRANCH_MANAGER", "M
       discountShippingByBranch,
       /** Fully paid invoices (sale closed). */
       completedTransactionCount: fullPaidSaleCount,
-      /** Invoiced includes partial checkouts whose balance may still be open. */
+      /** Same as completed now: open credit counts only once its items are paid. */
       invoicedTransactionCount: salesInvoiced._count.id,
       partiallyPaidSalesCount: partialOutstanding.partialCount,
       /** Amount still owed on partial invoices — excluded from Payments received until collected. */
@@ -1266,7 +1266,7 @@ async function branchLinesAsOf(branchIds, asOf) {
          SELECT s."branchId", si."productId", -si.quantity
          FROM sale_items si JOIN sales s ON s.id = si."saleId"
          WHERE s."branchId" = ANY($1::int[]) AND s.status IN ('COMPLETED', 'PARTIALLY_PAID', 'CANCELLED')
-           AND s."createdAt" > $2
+           AND COALESCE(s."creditOpenedAt", s."createdAt") > $2
          UNION ALL
          SELECT s."branchId", si."productId", si.quantity
          FROM sale_items si JOIN sales s ON s.id = si."saleId" JOIN cancels c ON c.id = s.id

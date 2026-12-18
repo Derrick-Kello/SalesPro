@@ -14,8 +14,10 @@ const {
   decrementTrackedTagQty,
   incrementTrackedTagQty,
 } = require("../utils/tagHelpers");
+const { pickCoveredUnits } = require("../utils/creditAllocation");
 
 const FULL_PAY_TOL = 0.009;
+const PAYMENT_METHODS = ["CASH", "MOBILE_MONEY", "CARD"];
 
 function roundMoney(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -159,6 +161,28 @@ router.get("/", async (req, res) => {
   }
 });
 
+// The partially paid book: every open credit sale with what is owed and paid so far.
+router.get("/credit-book", checkPermission("sales.view"), async (req, res) => {
+  try {
+    const sales = await prisma.sale.findMany({
+      where: { status: "PARTIALLY_PAID", ...resolveBranchWhere(req, "branchId") },
+      include: {
+        customer: { select: { id: true, name: true, phone: true } },
+        branch: { select: { name: true } },
+        user: { select: { fullName: true } },
+        payment: true,
+        saleItems: { include: { product: { select: { id: true, name: true } }, tag: { select: { name: true } } } },
+        creditPayments: { include: { user: { select: { fullName: true } } }, orderBy: { createdAt: "asc" } },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    res.json(sales.map((sale) => ({ ...augmentSaleJson(sale, req.user), openedAt: sale.creditOpenedAt ?? sale.createdAt })));
+  } catch (err) {
+    console.error("[GET /sales/credit-book]", err.message);
+    res.status(500).json({ error: "Could not load partially paid sales" });
+  }
+});
+
 // Get a single sale with all its details
 router.get("/:id", async (req, res) => {
   try {
@@ -185,6 +209,110 @@ function canTouchSale(user, sale) {
   return user.role === "ADMIN" || (sale.branchId != null && isBranchAccessible(user, sale.branchId));
 }
 
+/**
+ * Puts `amount` toward a credit (PARTIALLY_PAID) sale. Items the money now
+ * covers in full split off into a COMPLETED sale dated `at`, so they count as
+ * that day's sales; what is left stays on credit with the leftover as a
+ * deposit. Paid off entirely, the credit sale itself completes on `at`.
+ * Returns the ids of the sale that was paid for (if any) and the credit left (if any).
+ */
+async function settleCredit(tx, saleId, { amount, method, userId, at = new Date() }) {
+  const sale = await tx.sale.findUnique({ where: { id: saleId }, include: { saleItems: true, payment: true } });
+  const openedAt = sale.creditOpenedAt ?? sale.createdAt;
+  const gt = roundMoney(sale.grandTotal);
+  const paid = Math.min(gt, roundMoney((sale.payment?.amountPaid || 0) + amount));
+  await tx.salePayment.create({ data: { saleId, amount: roundMoney(amount), method, userId, createdAt: at } });
+
+  if (paid >= gt - FULL_PAY_TOL) {
+    await tx.payment.update({ where: { saleId }, data: { amountPaid: gt, method } });
+    await tx.sale.update({ where: { id: saleId }, data: { status: "COMPLETED", createdAt: at, creditOpenedAt: openedAt } });
+    return { paidSaleId: saleId, creditSaleId: null };
+  }
+
+  const total = roundMoney(sale.totalAmount);
+  const factor = total > 0 ? gt / total : 1;
+  const covered = total > 0
+    ? pickCoveredUnits(sale.saleItems.map((i) => ({ price: i.unitPrice * factor, quantity: i.quantity })), paid)
+    : sale.saleItems.map(() => 0);
+  const lines = sale.saleItems
+    .map((item, i) => ({ item, qty: covered[i] }))
+    .filter((l) => l.qty > 0);
+  if (!lines.length) {
+    await tx.payment.update({ where: { saleId }, data: { amountPaid: paid } });
+    return { paidSaleId: null, creditSaleId: saleId };
+  }
+
+  const coveredSub = roundMoney(lines.reduce((s, l) => s + l.item.unitPrice * l.qty, 0));
+  const share = (v) => roundMoney((v || 0) * (coveredSub / total));
+  let discount = share(sale.discount);
+  const tax = share(sale.tax);
+  const shipping = share(sale.shipping);
+  let coveredGT = roundMoney(coveredSub - discount + tax + shipping);
+  // Per-unit rounding can leave the split a pesewa above what was paid.
+  if (coveredGT > paid) {
+    discount = roundMoney(discount + coveredGT - paid);
+    coveredGT = paid;
+  }
+
+  const paidSale = await tx.sale.create({
+    data: {
+      userId: userId ?? sale.userId,
+      customerId: sale.customerId,
+      branchId: sale.branchId,
+      totalAmount: coveredSub,
+      discount,
+      tax,
+      shipping,
+      grandTotal: coveredGT,
+      status: "COMPLETED",
+      createdAt: at,
+      creditOpenedAt: openedAt,
+      splitFromId: saleId,
+      saleItems: {
+        create: lines.map(({ item, qty }) => ({
+          productId: item.productId,
+          tagId: item.tagId,
+          quantity: qty,
+          unitPrice: item.unitPrice,
+          catalogUnitPrice: item.catalogUnitPrice,
+          subtotal: roundMoney(item.unitPrice * qty),
+        })),
+      },
+      payment: { create: { method, amountPaid: coveredGT, change: 0 } },
+    },
+    select: { id: true },
+  });
+
+  for (const { item, qty } of lines) {
+    if (qty === item.quantity) await tx.saleItem.delete({ where: { id: item.id } });
+    else {
+      const left = item.quantity - qty;
+      await tx.saleItem.update({ where: { id: item.id }, data: { quantity: left, subtotal: roundMoney(item.unitPrice * left) } });
+    }
+  }
+  await tx.sale.update({
+    where: { id: saleId },
+    data: {
+      totalAmount: roundMoney(total - coveredSub),
+      discount: roundMoney((sale.discount || 0) - discount),
+      tax: roundMoney((sale.tax || 0) - tax),
+      shipping: roundMoney((sale.shipping || 0) - shipping),
+      grandTotal: roundMoney(gt - coveredGT),
+      creditOpenedAt: openedAt,
+    },
+  });
+  await tx.payment.update({ where: { saleId }, data: { amountPaid: roundMoney(paid - coveredGT) } });
+  return { paidSaleId: paidSale.id, creditSaleId: saleId };
+}
+
+/** Checkout or payment reply: the credit sale (else the paid one) with the paid split attached. */
+async function settledSaleJson({ paidSaleId, creditSaleId }, viewer) {
+  const main = await fetchCompleteSale(creditSaleId ?? paidSaleId);
+  const out = augmentSaleJson(main, viewer);
+  if (creditSaleId && paidSaleId) out.paidSale = augmentSaleJson(await fetchCompleteSale(paidSaleId), viewer);
+  return out;
+}
+
 // Additional payment toward a partial balance (e.g. record customer payoff).
 // Admins always; other roles need the "sales.record_payment" permission.
 router.patch("/:id/payment", checkPermission("sales.record_payment"), async (req, res) => {
@@ -206,40 +334,21 @@ router.patch("/:id/payment", checkPermission("sales.record_payment"), async (req
       return res.status(400).json({ error: "Additional payments apply only to partially paid sales with a remaining balance" });
     }
 
-    const gt = roundMoney(sale.grandTotal);
-    let newPaid = roundMoney(sale.payment.amountPaid + additional);
-    if (newPaid > gt + FULL_PAY_TOL) newPaid = gt;
-    const bal = Math.max(0, roundMoney(gt - newPaid));
-    const newStatus = bal <= FULL_PAY_TOL ? "COMPLETED" : "PARTIALLY_PAID";
-
-    await prisma.$transaction(
-      [
-        prisma.payment.update({
-          where: { saleId: id },
-          data: { amountPaid: newPaid, change: 0 },
-        }),
-        prisma.sale.update({ where: { id }, data: { status: newStatus } }),
-      ],
+    const method = PAYMENT_METHODS.includes(req.body.paymentMethod) ? req.body.paymentMethod : sale.payment.method;
+    const settled = await prisma.$transaction(
+      (tx) => settleCredit(tx, id, { amount: additional, method, userId: req.user.id }),
       transactionOptions
     );
-
-    const updated = await prisma.sale.findUnique({
-      where: { id },
-      include: {
-        saleItems: { include: { product: { select: { id: true, name: true, price: true, category: true, barcode: true } } } },
-        user: { select: { fullName: true, username: true } },
-        customer: true,
-        branch: { select: { name: true } },
-        payment: true,
-      },
-    });
-    res.json(augmentSaleJson(updated, req.user));
+    const updated = await settledSaleJson(settled, req.user);
+    const newPaid = roundMoney(sale.payment.amountPaid + additional);
+    const newStatus = settled.creditSaleId ? "PARTIALLY_PAID" : "COMPLETED";
+    res.json(updated);
     invalidate("overview-stats");
     logAudit(req, {
       action: "RECORD_SALE_PAYMENT",
       entity: "Sale",
       entityId: id,
-      details: { additionalAmountPaid: additional, amountPaid: newPaid, status: newStatus },
+      details: { additionalAmountPaid: additional, amountPaid: newPaid, status: newStatus, method, paidSaleId: settled.paidSaleId },
       branchId: sale.branchId,
     });
   } catch (err) {
@@ -334,6 +443,9 @@ router.post("/", async (req, res) => {
   }
   if (partial && paymentMethod === "PAYSTACK") {
     return res.status(400).json({ error: "Paystack does not support partial payment at checkout. Choose full payment or another method." });
+  }
+  if (partial && !customerId) {
+    return res.status(400).json({ error: "Choose the customer for a partial payment, so the balance goes on their account" });
   }
 
   try {
@@ -488,6 +600,7 @@ router.post("/", async (req, res) => {
           shipping: shippingAmount,
           grandTotal: grandTotalVal,
           status: saleStatus,
+          ...(saleStatus === "PARTIALLY_PAID" ? { creditOpenedAt: backdatedAt ?? new Date() } : {}),
           saleItems: { create: saleItemsData },
           ...(clientRef ? { clientRef } : {}),
           ...(backdatedAt ? { createdAt: backdatedAt } : {}),
@@ -500,7 +613,8 @@ router.post("/", async (req, res) => {
           data: {
             saleId: newSale.id,
             method: paymentMethod,
-            amountPaid: creditedTowardSale,
+            // A credit sale starts at 0; settleCredit below applies the money.
+            amountPaid: saleStatus === "PARTIALLY_PAID" ? 0 : creditedTowardSale,
             change: cashChange,
             reference: paymentReference,
           },
@@ -530,12 +644,20 @@ router.post("/", async (req, res) => {
         ] : []),
       ]);
 
-      return newSale;
+      const settled = saleStatus === "PARTIALLY_PAID"
+        ? await settleCredit(tx, newSale.id, {
+            amount: creditedTowardSale,
+            method: paymentMethod,
+            userId: req.user.id,
+            at: backdatedAt ?? undefined,
+          })
+        : { paidSaleId: newSale.id, creditSaleId: null };
+      return { ...newSale, ...settled };
     }, transactionOptions);
 
-    const completeSale = await fetchCompleteSale(sale.id);
+    const completeSale = await settledSaleJson(sale, req.user);
 
-    res.status(201).json(augmentSaleJson(completeSale, req.user));
+    res.status(201).json(completeSale);
     invalidate("overview-stats");
 
     logAudit(req, {
@@ -543,13 +665,14 @@ router.post("/", async (req, res) => {
       entity: "Sale",
       entityId: sale.id,
       details: {
-        total: sale.grandTotal,
+        total: grandTotalVal,
         itemsCount: items.length,
         paymentMethod,
-        customerId: sale.customerId,
-        status: sale.status,
+        customerId: completeSale.customerId,
+        status: saleStatus,
+        ...(saleStatus === "PARTIALLY_PAID" ? { amountPaid: creditedTowardSale, paidSaleId: sale.paidSaleId } : {}),
       },
-      branchId: sale.branchId,
+      branchId: branchId,
     });
   } catch (err) {
     if (err.status === 400) {
@@ -1031,3 +1154,4 @@ router.delete("/:id", authorize("ADMIN"), checkPermission("sales.delete"), async
 });
 
 module.exports = router;
+module.exports.settleCredit = settleCredit; // for tests

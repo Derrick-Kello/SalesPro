@@ -18,7 +18,7 @@ import DateRangeFilter from '../DateRangeFilter'
 import SaleEditModal from './SaleEditModal'
 
 export default function SalesHistory() {
-  const { showError } = useAlert()
+  const { showError, showSuccess } = useAlert()
   const { selectedBranchId } = useBranch()
   const { fmt } = useCurrency()
   const { can } = usePermissions()
@@ -181,6 +181,7 @@ export default function SalesHistory() {
     setEditSaving(true)
     try {
       const updated = await api.patch(`/sales/${detail.id}/payment`, { additionalAmountPaid: n })
+      if (updated.paidSale) showSuccess(`${updated.paidSale.saleItems.length} item(s) paid for and recorded as sale #${updated.paidSale.id}.`)
       setDetail(updated)
       setEditOpen(false)
       setEditAddition('')

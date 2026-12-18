@@ -31,7 +31,7 @@ const { ROLE_DEFAULTS } = require("../permissions");
 const router = express.Router();
 router.use(authenticate);
 
-const INVOICED = `s.status IN ('COMPLETED','PARTIALLY_PAID')`;
+const INVOICED = `s.status = 'COMPLETED'`;
 
 function httpError(status, message) {
   const err = new Error(message);

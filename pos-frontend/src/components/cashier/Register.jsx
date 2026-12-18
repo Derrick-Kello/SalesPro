@@ -19,6 +19,7 @@ import useOnlineStatus from '../../hooks/useOnlineStatus'
 import { playAddPing, isSoundMuted, setSoundMuted } from '../../utils/sound'
 import { WifiOff } from 'lucide-react'
 import { matchesSearch } from '../../utils/search'
+import { pickCoveredUnits } from '../../utils/creditAllocation'
 import CustomerFields, { EMPTY_CUSTOMER, customerFormError, customerPayload, useCustomerBranches } from '../CustomerFields'
 
 const STORE_NAME = 'SalesPro'
@@ -527,6 +528,21 @@ export default function Register() {
   const inst = Number(partialAmount) || 0
   const tenderForPartialCash = partialCashTender === '' ? inst : Number(partialCashTender)
   const changeFull = Number(amountPaid) - grandTotal
+  // Partial checkout preview: the money pays for the items it covers in full, the rest goes on credit.
+  const creditPreview = (() => {
+    if (checkoutMode !== 'partial' || !(inst > 0) || inst >= grandTotal || !(subtotal > 0)) return null
+    const factor = grandTotal / subtotal
+    const prices = cart.map((i) => resolvedLineUnitPrice(i) * factor)
+    const covered = pickCoveredUnits(cart.map((i, k) => ({ price: prices[k], quantity: i.quantity })), inst)
+    const paidValue = covered.reduce((s, q, k) => s + q * prices[k], 0)
+    const list = (pick) => cart.map((i, k) => [i.name, pick(k)]).filter(([, q]) => q > 0).map(([n, q]) => `${n} ×${q}`).join(', ')
+    return {
+      paid: list((k) => covered[k]),
+      credit: list((k) => cart[k].quantity - covered[k]),
+      deposit: Math.max(0, inst - paidValue),
+      owed: grandTotal - inst,
+    }
+  })()
   const changePartial = checkoutMode === 'partial' && payMethod === 'CASH'
     ? tenderForPartialCash - inst
     : 0
@@ -554,6 +570,12 @@ export default function Register() {
         return
       }
     } else {
+      if (!customerId) {
+        setCheckoutError('Choose the customer first. The unpaid items go on their account.')
+        setProcessing(false)
+        submittingRef.current = false
+        return
+      }
       if (grandTotal <= 0.01) {
         setCheckoutError('Sale total must be greater than zero for partial payment')
         setProcessing(false)
@@ -653,6 +675,18 @@ export default function Register() {
    * sale, but /branches is admin-only so a cashier's till cannot look it up —
    * instead we remember the name from the last sale that did go through.
    */
+  function receiptItem(i) {
+    return (
+      <div key={i.id} className="receipt-item">
+        <span>
+          {i.product.name}
+          {i.tag?.name ? ` (${i.tag.name})` : ''} x{i.quantity} @ {fmt(i.unitPrice)}
+        </span>
+        <span>{fmt(i.subtotal)}</span>
+      </div>
+    )
+  }
+
   function branchName() {
     return cachedBranchName
   }
@@ -1287,10 +1321,18 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
                 placeholder="0.00"
                 disabled={processing}
               />
-              {grandTotal > 0 && inst > 0 && inst <= grandTotal && (
-                <p style={{ fontSize: 12, marginTop: 6, color: 'var(--text-muted)' }}>
-                  Will remain due: <strong>{fmt(Math.max(0, grandTotal - inst))}</strong>
+              {!customerId && (
+                <p style={{ fontSize: 12, marginTop: 6, color: 'var(--danger)' }}>
+                  Choose the customer. The unpaid items go on their account.
                 </p>
+              )}
+              {creditPreview && (
+                <div style={{ fontSize: 12, marginTop: 6, color: 'var(--text-muted)', display: 'grid', gap: 2 }}>
+                  <span>Sold today: <strong>{creditPreview.paid || 'nothing, the amount covers no whole item'}</strong></span>
+                  <span>On credit: <strong>{creditPreview.credit}</strong></span>
+                  {creditPreview.deposit > 0.009 && <span>Held as deposit: <strong>{fmt(creditPreview.deposit)}</strong></span>}
+                  <span>Owed: <strong>{fmt(creditPreview.owed)}</strong></span>
+                </div>
               )}
             </div>
           )}
@@ -1427,28 +1469,31 @@ body { font-family: 'Courier New', monospace; font-size: 12px; width: 72mm; padd
               </div>
             )}
             <hr className="receipt-divider" />
+            {lastSale.paidSale && (
+              <>
+                <div className="receipt-items-header">
+                  <span>Paid today (sale #{lastSale.paidSale.id})</span>
+                  <span>Amt</span>
+                </div>
+                {lastSale.paidSale.saleItems.map((i) => receiptItem(i))}
+                <div className="receipt-total-row final"><span>PAID</span><span>{fmt(lastSale.paidSale.grandTotal)}</span></div>
+                <hr className="receipt-divider" />
+              </>
+            )}
             <div className="receipt-items-header">
-              <span>Item</span>
+              <span>{lastSale.status === 'PARTIALLY_PAID' ? `On credit (sale #${lastSale.id})` : 'Item'}</span>
               <span>Amt</span>
             </div>
-            {lastSale.saleItems.map((i) => (
-              <div key={i.id} className="receipt-item">
-                <span>
-                  {i.product.name}
-                  {i.tag?.name ? ` (${i.tag.name})` : ''} x{i.quantity} @ {fmt(i.unitPrice)}
-                </span>
-                <span>{fmt(i.subtotal)}</span>
-              </div>
-            ))}
+            {lastSale.saleItems.map((i) => receiptItem(i))}
             <hr className="receipt-divider" />
             <div className="receipt-totals">
               <div className="receipt-total-row"><span>Subtotal</span><span>{fmt(lastSale.totalAmount)}</span></div>
               {lastSale.discount > 0 && <div className="receipt-total-row"><span>Discount</span><span>-{fmt(lastSale.discount)}</span></div>}
               {lastSale.tax > 0 && <div className="receipt-total-row"><span>Tax</span><span>{fmt(lastSale.tax)}</span></div>}
               {lastSale.shipping > 0 && <div className="receipt-total-row"><span>Shipping</span><span>{fmt(lastSale.shipping)}</span></div>}
-              <div className="receipt-total-row final"><span>TOTAL</span><span>{fmt(lastSale.grandTotal)}</span></div>
+              <div className="receipt-total-row final"><span>{lastSale.status === 'PARTIALLY_PAID' ? 'ON CREDIT' : 'TOTAL'}</span><span>{fmt(lastSale.grandTotal)}</span></div>
               <div className="receipt-total-row"><span>Payment</span><span>{(lastSale.payment?.method ?? '').replace(/_/g, ' ')}</span></div>
-              {lastSale.payment && lastSale.payment.amountPaid > 0 && <div className="receipt-total-row"><span>Paid toward invoice</span><span>{fmt(lastSale.payment.amountPaid)}</span></div>}
+              {lastSale.payment && lastSale.payment.amountPaid > 0 && <div className="receipt-total-row"><span>{lastSale.status === 'PARTIALLY_PAID' ? 'Deposit held' : 'Paid toward invoice'}</span><span>{fmt(lastSale.payment.amountPaid)}</span></div>}
               {lastSale.payment?.change > 0 && <div className="receipt-total-row"><span>Change</span><span>{fmt(lastSale.payment.change)}</span></div>}
               {lastSale.balanceDue > 0.009 && (
                 <div className="receipt-total-row" style={{ borderTop: '1px dashed var(--border)', paddingTop: 6, marginTop: 6 }}>

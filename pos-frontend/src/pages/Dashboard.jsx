@@ -14,6 +14,7 @@ import Inventory       from '../components/dashboard/Inventory'
 import Customers       from '../components/dashboard/Customers'
 import Suppliers       from '../components/dashboard/Suppliers'
 import SalesHistory    from '../components/dashboard/SalesHistory'
+import CreditBook      from '../components/dashboard/CreditBook'
 import Reports         from '../components/dashboard/Reports'
 import Users           from '../components/dashboard/Users'
 import AllExpenses     from '../components/dashboard/AllExpenses'
@@ -58,6 +59,7 @@ const SIDEBAR = [
     label: 'Sales', icon: Receipt, perm: 'sales.view',
     children: [
       { key: 'sales', label: 'Sales History', icon: Receipt },
+      { key: 'sales-credit', label: 'Partially paid', icon: Wallet },
       { key: 'sales-pos', label: 'Point of Sale', icon: ShoppingCart, href: '/cashier', perm: 'pos.access' },
     ],
   },
@@ -150,6 +152,7 @@ const TAB_COMPONENTS = {
   'customers':           () => <Customers />,
   'suppliers':           () => <Suppliers />,
   'sales':               () => <SalesHistory />,
+  'sales-credit':        () => <CreditBook />,
   'users':               () => <Users />,
   'expenses-all':        () => <AllExpenses />,
   'expenses-create':     () => <AllExpenses />,
