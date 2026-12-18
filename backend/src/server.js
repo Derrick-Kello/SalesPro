@@ -116,6 +116,28 @@ async function fixupDatabase() {
       `ALTER TABLE sales ADD COLUMN IF NOT EXISTS "shipping" DOUBLE PRECISION NOT NULL DEFAULT 0`
     ).catch(() => {});
 
+    // Credit sales (migration 20261218120000_credit_sales). Every sale query reads
+    // these columns, so a host that skipped the migration would fail all of them.
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE sales ADD COLUMN IF NOT EXISTS "creditOpenedAt" TIMESTAMP(3)`
+    ).catch(() => {});
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE sales ADD COLUMN IF NOT EXISTS "splitFromId" INTEGER`
+    ).catch(() => {});
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS sale_payments (
+        "id" SERIAL PRIMARY KEY,
+        "saleId" INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE ON UPDATE CASCADE,
+        "amount" DOUBLE PRECISION NOT NULL,
+        "method" "PaymentMethod" NOT NULL,
+        "userId" INTEGER REFERENCES users(id) ON DELETE SET NULL ON UPDATE CASCADE,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `).catch(() => {});
+    await prisma.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "sale_payments_saleId_idx" ON sale_payments("saleId")`
+    ).catch(() => {});
+
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS settings (
         id SERIAL PRIMARY KEY,
